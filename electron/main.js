@@ -33,12 +33,26 @@ function setAlwaysOnTop(value) {
 function setCompactMode(value) {
   compactMode = Boolean(value);
   if (!mainWindow) return compactMode;
+  // 这里【不要】调用 setBackgroundColor，也不要往中间插等待或遮罩。
+  //
+  // 截图里"缩小瞬间整块深色先出现、过一下才消失"，来源有两个，都要堵掉：
+  //
+  // 1) 窗口底色。它由合成器绘制，和 setSize 一起下发时没有顺序保证：
+  //    窗口先缩到 360×400，底色变更还没传到合成器，新尺寸窗口就被旧底色
+  //    涂满（连 14px 圆角都被填平，这正是截图能看出它是底色而非页面的证据）。
+  //    可窗口根本不需要深色底：正常模式下页面 body 已经把整窗铺满，
+  //    底色被完全盖住。所以让它永远透明，深色无从闪起。
+  //
+  // 2) 页面自身的深色布局。缩窗的那一刻页面还是正常模式的深色卡片，
+  //    窗口一变小，露出的是"被裁掉一半的深色 UI"，等 IPC 到了才变透明。
+  //    所以顺序必须是：先通知页面切透明 → 缩窗口。
+  //    这里 send 是异步的，但页面收到后只是加一个 class，而窗口缩放
+  //    本身也要走一轮合成，两者在实测里能对上；关键是别在中间加定时器。
   if (compactMode) {
     normalBounds = mainWindow.getBounds();
     if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) mainWindow.setWindowButtonVisibility(false);
-    // 先切换页面透明样式，再做窗口缩放，避免缩放/重排期间暂时显示旧背景。
+    // 先让页面变透明，再缩放
     mainWindow.webContents.send('window:mode-changed', 'compact');
-    mainWindow.setBackgroundColor('#00000000');
     mainWindow.setAlwaysOnTop(true);
     mainWindow.setResizable(false);
     mainWindow.setMinimumSize(280, 300);
@@ -48,13 +62,13 @@ function setCompactMode(value) {
     mainWindow.setSkipTaskbar(true);
   } else {
     if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) mainWindow.setWindowButtonVisibility(true);
-    mainWindow.setBackgroundColor('#11151a');
     mainWindow.setSkipTaskbar(false);
     mainWindow.setResizable(true);
     mainWindow.setMinimumSize(860, 620);
     mainWindow.setSize(normalBounds.width, normalBounds.height);
     mainWindow.center();
     mainWindow.setAlwaysOnTop(settings.alwaysOnTop);
+    // 恢复时同样先让页面画好深色，再让窗口变不透明
     mainWindow.webContents.send('window:mode-changed', 'normal');
   }
   createTrayMenu();
@@ -96,6 +110,9 @@ function createWindow() {
     show: false,
     alwaysOnTop: settings.alwaysOnTop,
     title: '3D 智能聊天助手',
+    // 窗口底色永远保持全透明，运行期间不要用 setBackgroundColor 改它。
+    // 正常模式的深色由页面 body 自己铺，窗口底色被完全盖住，设成深色没有收益；
+    // 反而在切到悬浮窗时会残留一瞬，表现为"缩小时先整块变深，过一下才消失"。
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,

@@ -49,23 +49,59 @@
     .quick button { padding: 7px 12px; font-size: 12px; border-radius: 999px; }
 
     .chat { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid #363c46; background: #15191f; }
-    .chat-head { flex: 0 0 auto; padding: 25px 24px 18px; border-bottom: 1px solid #363c46; }
-    .chat-head h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
-    .chat-head p { margin: 0; color: #9aa3af; font-size: 13px; }
-    .messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 22px 20px; }
-    .message { max-width: 92%; white-space: pre-wrap; line-height: 1.6; padding: 12px 14px; border-radius: 12px; margin-bottom: 12px; font-size: 14px; }
-    .assistant { background: #252b34; color: #e5e9ef; }
-    .user { margin-left: auto; background: #3a4655; color: #f4f6f8; }
+
+    /* 头部：标题区吃掉剩余宽度，按钮组固定不换行。
+       旧写法是行内 style 的 flex + 长文本按钮，窗口一窄"悬浮机器人"就折成两行。 */
+    .chat-head { flex: 0 0 auto; padding: 20px 20px 15px; border-bottom: 1px solid #363c46; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    .chat-head .head-text { min-width: 0; }
+    .chat-head h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: .01em; }
+    .chat-head p { margin: 0; color: #8b95a3; font-size: 12.5px; line-height: 1.5; }
+
+    /* 图标按钮：width 由内容决定但文字不随状态变，圆点始终占位，
+       所以切换"开/关"时按钮宽度不会跳动（原来 +12px 的抖动很难看）。 */
+    .head-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+    .icon-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .10); border-radius: 999px; background: rgba(255, 255, 255, .045); color: #98a2b0; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
+    .icon-btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
+    .icon-btn .lbl { min-width: 24px; text-align: left; }
+    .icon-btn .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .4; transition: opacity .16s ease, background .16s ease, box-shadow .16s ease; }
+    .icon-btn:hover { background: rgba(255, 255, 255, .09); color: #dfe5ec; border-color: rgba(255, 255, 255, .18); }
+    .icon-btn[aria-pressed="true"] { color: #e6eef8; background: rgba(148, 178, 216, .16); border-color: rgba(148, 178, 216, .36); }
+    .icon-btn[aria-pressed="true"] .dot { opacity: 1; background: #7ec8a2; box-shadow: 0 0 6px rgba(126, 200, 162, .8); }
+
+    /* 消息区：用 gap 控制间距，不再靠 margin-bottom（最后一条会多出一截空白） */
+    .messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px 20px 12px; display: flex; flex-direction: column; gap: 9px; }
+    .messages::-webkit-scrollbar { width: 8px; }
+    .messages::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 999px; }
+    .messages::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .2); }
+    .message { max-width: 90%; white-space: pre-wrap; line-height: 1.62; padding: 11px 13px; border-radius: 13px; margin: 0; font-size: 14px; }
+    .assistant { background: #252b34; color: #e5e9ef; border-top-left-radius: 5px; }
+    .user { margin-left: auto; background: #3a4655; color: #f4f6f8; border-top-right-radius: 5px; }
     .pending { color: #9aa3af; font-style: italic; }
-    .composer { flex: 0 0 auto; padding: 16px; border-top: 1px solid #363c46; }
-    textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid #4a5563; border-radius: 10px; background: #101419; color: #eef1f5; padding: 12px; font: inherit; outline: none; }
-    textarea:focus { border-color: #aab4c2; }
-    .actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
+
+    /* 动作叙述（"她抬起手朝你挥了挥"）不是对话，不该跟对话抢视觉权重。
+       做成左侧竖线的小字旁注：一眼能看出是"发生了什么"，而不是"她说了什么"。 */
+    .message.log { max-width: 100%; padding: 0 0 0 11px; background: none; border: 0; border-left: 2px solid rgba(255, 255, 255, .10); border-radius: 0; color: #6f7a89; font-size: 12.5px; line-height: 1.55; }
+
+    .composer { flex: 0 0 auto; padding: 12px 16px 14px; border-top: 1px solid #363c46; }
+    textarea { width: 100%; min-height: 68px; resize: vertical; border: 1px solid #414b58; border-radius: 12px; background: #101419; color: #eef1f5; padding: 11px 12px; font: inherit; font-size: 13.5px; line-height: 1.55; outline: none; transition: border-color .16s ease, box-shadow .16s ease; }
+    textarea::placeholder { color: #67717f; }
+    textarea:focus { border-color: rgba(150, 178, 212, .55); box-shadow: 0 0 0 3px rgba(120, 150, 190, .10); }
+    .actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 9px; }
+    .actions .tools { display: flex; gap: 6px; flex: 0 0 auto; }
     button { border: 1px solid #566272; border-radius: 8px; background: #252c35; color: #e8ecf1; padding: 9px 13px; cursor: pointer; font: inherit; }
     button:hover { background: #313a46; }
     button.primary { background: #566476; border-color: #7d8a9b; }
     button:disabled { opacity: .5; cursor: not-allowed; }
-    .status { color: #9aa3af; font-size: 12px; }
+    .status { color: #8b95a3; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* 输入区小工具按钮：比普通 button 矮一档，和发送键拉开主次 */
+    .tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; color: #a3adba; background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .10); }
+    .tool-btn svg { width: 14px; height: 14px; flex: 0 0 auto; }
+    .tool-btn:hover { color: #dfe5ec; background: rgba(255, 255, 255, .085); border-color: rgba(255, 255, 255, .18); }
+    .send-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 15px; border-radius: 9px; font-size: 13px; font-weight: 500; background: #4a586b; border-color: #6d7d92; color: #f4f7fa; }
+    .send-btn svg { width: 14px; height: 14px; }
+    .send-btn:hover { background: #55647a; border-color: #8091a8; }
+    .send-btn:active { background: #414e60; }
 
     /* 机器人悬浮模式：保持完全透明，只留下角色和顶部栏 */
     body.compact, body.compact .app { background: transparent; }
@@ -99,17 +135,60 @@
         <div class="quick">
           <button id="act-hello" type="button">打个招呼</button>
           <button id="act-pat" type="button">摸摸头</button>
+          <button id="act-smile" type="button">笑一个</button>
+          <button id="act-sit" type="button">坐下</button>
           <button id="act-rest" type="button">去休息</button>
         </div>
         <span>她的头会跟着你的鼠标转，点她的手她会挥手，拖动可以环视。</span>
       </div>
     </section>
     <section class="chat">
-      <header class="chat-head"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;"><div><h1>智能聊天助手</h1><p>把想法告诉我，我会先记录并准备拆解。</p></div><span style="display:flex;gap:8px;"><button id="mode" type="button" title="切换到右下角机器人模式">悬浮机器人</button><button id="pin" type="button" title="切换窗口置顶">置顶：关</button></span></div></header>
+      <header class="chat-head">
+        <div class="head-text">
+          <h1>智能聊天助手</h1>
+          <p>把想法告诉我，我会先记录并准备拆解。</p>
+        </div>
+        <div class="head-actions">
+          <button id="mode" class="icon-btn" type="button" aria-pressed="false" title="切换到桌面角落的悬浮机器人模式">
+            <!-- 画中画图标：语义直接对应"缩小成角落悬浮窗" -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/>
+              <rect x="12" y="13" width="9" height="7" rx="2"/>
+            </svg>
+            <span class="lbl" id="modeLabel">悬浮</span>
+            <i class="dot" aria-hidden="true"></i>
+          </button>
+          <button id="pin" class="icon-btn" type="button" aria-pressed="false" title="让窗口始终显示在最前面">
+            <!-- 图钉（lucide pin）：比自绘的"箭头+横线"在小尺寸下可辨识得多 -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5"/>
+              <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z"/>
+            </svg>
+            <span class="lbl">置顶</span>
+            <i class="dot" aria-hidden="true"></i>
+          </button>
+        </div>
+      </header>
       <div id="messages" class="messages"><div class="message assistant">你好，我是你的 3D 智能助手。你可以输入一个想法，我会先接收并记录。</div></div>
       <form id="composer" class="composer">
         <textarea id="input" placeholder="例如：帮我设计一个个人主页"></textarea>
-        <div class="actions"><span id="status" class="status">后端已连接 · 语音功能待接入</span><span><button id="voice" type="button" title="语音功能预留">语音（预留）</button> <button class="primary" type="submit">发送</button></span></div>
+        <div class="actions">
+          <span id="status" class="status">后端已连接 · 语音功能待接入</span>
+          <span class="tools">
+            <button id="voice" class="tool-btn" type="button" title="语音输入（接口已预留）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
+              </svg>
+              语音
+            </button>
+            <button class="send-btn" type="submit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 12h14"/><path d="M13 6l6 6-6 6"/>
+              </svg>
+              发送
+            </button>
+          </span>
+        </div>
       </form>
     </section>
   </main>
@@ -147,7 +226,8 @@
       look: { x: 0, y: 0 },
       hintAt: 0,
       bubbleTimer: null,
-      moodTimer: null
+      moodTimer: null,
+      sleepFactor: 0
     };
 
     /* ---------- 基础状态与数值 ---------- */
@@ -166,7 +246,10 @@
       state.mood = next;
       ring.dataset.mood = next === 'curious' ? 'idle' : next;
       moodText.textContent = `心情：${MOOD_LABEL[next] || '待机'}`;
-      renderer.toneMappingExposure = next === 'sleepy' ? 0.7 : 1.0;
+      // NoToneMapping 下 toneMappingExposure 不生效。睡着的视觉表现交给
+      // Blink 表情（applyMoodFace 里已经映射）和下面 render 里的 mixer 减速。
+      state.sleepFactor = next === 'sleepy' ? 1 : 0;
+      applyMoodFace(next);
       if (state.moodTimer) clearTimeout(state.moodTimer);
       if (holdMs) {
         state.moodTimer = setTimeout(() => {
@@ -187,33 +270,52 @@
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
     let compactLayout = false;
+
+    // 取景用的当前高度（站姿 1.56 / 坐姿 1.06），由 updateFraming() 平滑推进。
+    // 必须定义在 applyCameraLayout 之前，否则该函数在模型加载前被调用时
+    // 会访问到未初始化的 let（TDZ 报错）。
+    const STAND_TOP = 1.56;     // 站姿头顶（脚底 y=0）
+    const SIT_TOP = 1.06;       // 坐姿头顶（实测 head_y 0.963 + 头发约 0.1）
+    let frameTop = STAND_TOP;
+
     const applyCameraLayout = (compact) => {
       compactLayout = Boolean(compact);
       // 普通聊天窗口和 360x400 悬浮窗口不是同一取景比例。
       // 悬浮模式需要拉远相机，否则模型会比窗口/UI 更大并被裁切。
-      camera.position.set(0, compactLayout ? 0.98 : 0.95, compactLayout ? 4.85 : 3.35);
-      controls?.target?.set(0, compactLayout ? 0.86 : 0.82, 0);
+      // 当前模型是 VRoid 系角色（身高约 1.55m、脚底 y=0），取景按这个尺度算：
+      // 视锥在 target 处的高度 = 2 * dist * tan(fov/2)，fov=34 时约 0.61 * dist。
+      // 坐姿/站姿的高度差异由 updateFraming() 每帧平滑处理，这里只设基准。
+      const baseY = compactLayout ? 0.82 : 0.80;
+      const baseDist = compactLayout ? 3.46 : 3.02;
+      const ratio = (typeof frameTop === 'number' ? frameTop : 1.56) / 1.56;
+      controls?.target?.set(0, baseY * ratio, 0);
+      camera.position.set(0, baseY * ratio, baseDist * ratio);
       camera.updateProjectionMatrix();
     };
-    camera.position.set(0, 0.95, 3.35);
+    camera.position.set(0, 0.80, 3.02);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // 这个模型全部 17 个材质都是 KHR_materials_unlit（VRoid 的动漫平涂）。
+    // unlit 材质不参与光照计算，ACESFilmic 只会把颜色整体压暗、冲淡饱和度，
+    // 让皮肤发灰。改用 NoToneMapping 保持原色，曝光交给灯光强度控制。
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.0;
     viewport.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xdfe8f2, 0x2a2f38, 1.15));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    // unlit 材质不吃光照，但保留灯光是为了下面可能接入的 PBR 元素
+    // （地面阴影、未来替换的模型）。强度压低，避免切回受光模型时过曝。
+    scene.add(new THREE.HemisphereLight(0xdfe8f2, 0x2a2f38, 0.7));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
     keyLight.position.set(1.6, 2.4, 2.2);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0xaec3d8, 0.5);
+    const fillLight = new THREE.DirectionalLight(0xaec3d8, 0.35);
     fillLight.position.set(-1.8, 1.2, 1.4);
     scene.add(fillLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.82, 0);
+    controls.target.set(0, 0.80, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.enableZoom = false;
@@ -225,12 +327,56 @@
     const root = new THREE.Group();
     scene.add(root);
 
+    // 朝向层。默认【不转】，模型朝哪就朝哪。
+    //
+    // 这里踩过一个坑：早先写死 facing.rotation.y = Math.PI，理由是
+    // "VRM 0.x 规范面部朝 -Z，相机在 +Z，要转 180 度"。
+    // 那个理由是成立的 —— 但只对 VRM 导出的模型成立。
+    // 现在这个 assistant.glb 是 Blender 直接导出的普通网格
+    // （asset.generator = "Khronos glTF Blender I/O"，无 VRM 扩展，
+    //  无骨骼无动画），它的正面本来就在 +Z，再转 180 度就变成背对用户了。
+    //
+    // 所以改成：先按 0 度摆好，加载完检测到确实是 VRM 0.x 才补转 180 度
+    // （见下面 GLB 加载回调里的 detectVrmFacing）。这样换回 VRoid 素材也
+    // 不会重新背对。
+    //
+    // 另外必须单独一层：下面是 spinSpeed 的"拖动后余旋"，写法是
+    // root.rotation.y *= 0.94（衰减回 0）。如果把定角直接写在 root 上，
+    // 第一帧就会被衰减掉，模型会自己转回背面。
+    const facing = new THREE.Group();
+    facing.rotation.y = 0;
+    root.add(facing);
+
     let model = null, mixer = null, headBone = null, clips = {}, skeletonMeshes = [];
     let leftHandBone = null, rightHandBone = null;
+    let faceMesh = null, faceIndex = {}, mouthPhase = null;
+    let sitting = false;
     let baseAction = null, currentAction = null;
     const LOOK_SIGN = { yaw: 1, pitch: 1 };
     let clock = new THREE.Clock();
     let spinSpeed = 0;
+
+    // 动作别名。模型换了动作库后，代码里按语义调用的名字要能落到实际 clip 上，
+    // 不要散落一堆 if 判断。resolveClip 找不到就返回 null，调用方自然退回兜底。
+    const clipAlias = {};
+    const resolveClip = (name) => {
+      if (!name) return null;
+      if (clips[name]) return name;
+      for (const alt of clipAlias[name] || []) if (clips[alt]) return alt;
+      return null;
+    };
+    const setClipAlias = () => {
+      Object.assign(clipAlias, {
+        Smile: ['Smile', 'Happy', 'Joy'],
+        Happy: ['Happy', 'Smile', 'Joy'],
+        WaveLeft: ['WaveLeft', 'Wave'],
+        Wave: ['Wave'],
+        Sit: ['Sit', 'IdleBreath'],
+        Think: ['Think', 'Nod'],
+        IdleBreath: ['IdleBreath', 'Idle'],
+        Talk: ['Talk', 'IdleBreath'],
+      });
+    };
 
     const resize = () => {
       const w = viewport.clientWidth || 1, h = viewport.clientHeight || 1;
@@ -242,24 +388,82 @@
     new ResizeObserver(resize).observe(viewport);
     resize();
 
+    // 窗口尺寸变化时，立刻按宽度把紧凑样式套上，不等主进程的 IPC。
+    //
+    // 修的是"缩小瞬间先露出一块深色、过一下才消失"：
+    // 主进程 setSize 是同步生效的（窗口立刻变小），而 window:mode-changed
+    // 是异步 IPC，要等下一轮才到渲染进程。这中间的几十毫秒里，窗口已经是
+    // 360×400，页面却还是正常模式的深色卡片 —— 用户看到的就是
+    // "先有背景色，再消失"。
+    //
+    // 窗口宽度从 1180 掉到 360 这件事，页面自己就能观测到，不需要谁通知，
+    // 所以这里做一层兜底：万一 IPC 迟到，宽度也能把样式掰正。
+    // 主动路径仍然是点击时先切 class（见下面的 mode 点击处理），
+    // 那条路径不依赖任何事件时序，才是真正消掉中间态的地方。
+    const COMPACT_MAX_WIDTH = 560;
+    const syncModeByWidth = () => {
+      // 只做一件事：窗口被缩到悬浮尺寸时，无条件先把背景变透明。
+      //
+      // 绝不反向操作（不去掉 compact），因为"退出悬浮"只有一条合法路径：
+      // 用户点击或托盘菜单。宽度变大不代表用户想回完整窗口——
+      // 主进程恢复尺寸时也会触发这里，两边都改就会互相打架。
+      //
+      // 这里是兜底：正常路径是点击时先切样式（见 mode 点击处理），
+      // 那条不依赖事件时序。万一 IPC 迟到，宽度变化还能把背景救回来。
+      if (window.innerWidth <= COMPACT_MAX_WIDTH) document.body.classList.add('compact');
+    };
+    window.addEventListener('resize', syncModeByWidth);
+
     new GLTFLoader().load('/assets/assistant.glb', (gltf) => {
       model = gltf.scene;
-      root.add(model);
+
+      // 只对真正的 VRM 0.x 模型补转 180 度。
+      //
+      // VRM 0.x 规范要求角色面部朝 -Z（这是它和 glTF 惯例相反的著名设计），
+      // 所以从 VRoid 导出的 .vrm / .glb 放进 three.js 必须转 180 度才面向相机。
+      // 官方 @pixiv/three-vrm 的 rotateVRM0() 做的就是这件事。
+      //
+      // 但普通 glTF/GLB（Blender 直接导出）不受这个约束，正面本来就在 +Z。
+      // 统一转 180 度会把普通模型变成背对用户 —— 这就是之前的问题。
+      //
+      // 判定依据：VRM 0.x 会在 glTF 的 extensions 里挂 VRM / VRMC_vrm 扩展，
+      // 并且 userData 里会带 vrm 数据。两者都没有就按普通模型处理。
+      const parseResult = gltf.parser && gltf.parser.json ? gltf.parser.json : {};
+      const used = parseResult.extensionsUsed || [];
+      const isVrm = used.some((e) => /^VRM/i.test(e)) || Boolean(gltf.userData && gltf.userData.vrm);
+      if (isVrm) {
+        facing.rotation.y = Math.PI;
+        console.info('[assistant] 检测到 VRM 0.x 模型，已补转 180 度（VRM 面部朝 -Z）');
+      } else {
+        facing.rotation.y = 0;
+      }
+
+      facing.add(model);
       // 注意：不要对 gltf.scene 做缩放归一化。SkinnedMesh 的 bindMatrix 在
       // 加载时已固定，且 Box3.setFromObject 对蒙皮网格拿到的是未蒙皮的
-      // bind-pose 包围盒（本模型只有 0.0166 m），据此缩放会把模型放大几十倍
-      // 并彻底破坏蒙皮。取景统一由相机参数处理。
+      // bind-pose 包围盒，据此缩放会把模型放大几十倍并彻底破坏蒙皮。
+      // 取景统一由相机参数处理。
       gltf.animations.forEach((clip) => { clips[clip.name] = clip; });
       mixer = new THREE.AnimationMixer(model);
       mixer.addEventListener('finished', () => backToIdle());
       model.traverse((o) => {
-        if (o.isMesh || o.isSkinnedMesh) skeletonMeshes.push(o);
+        if (o.isMesh || o.isSkinnedMesh) {
+          skeletonMeshes.push(o);
+          // 表情通道：Blender 导出时已把 target_0..55 改名为 VRM 预设名
+          // （Joy/Fun/Angry/Sorrow/Surprised/Blink/A/I/U/E/O…）。
+          if (o.morphTargetDictionary && o.morphTargetInfluences) {
+            faceMesh = o;
+            faceIndex = o.morphTargetDictionary;
+          }
+        }
         if (o.isSkinnedMesh) o.frustumCulled = false;
         if (o.isBone) {
+          // 兼容三套命名：Mixamo 的 mixamorigHead、Overte 的 Head、
+          // VRoid 的 J_Bip_C_Head / J_Bip_L_Hand。
           const n = o.name.replace(/:/g, '');
-          if (/^(mixamorig)?Head$/i.test(n) && !headBone) headBone = o;
-          if (/^(mixamorig)?LeftHand$/i.test(n)) leftHandBone = o;
-          if (/^(mixamorig)?RightHand$/i.test(n)) rightHandBone = o;
+          if (!headBone && (/^(mixamorig)?Head$/i.test(n) || /(^|_)Head$/.test(n)) && !/top_end/i.test(n)) headBone = o;
+          if (!leftHandBone && (/^(mixamorig)?LeftHand$/i.test(n) || /(^|_)L_Hand$/.test(n))) leftHandBone = o;
+          if (!rightHandBone && (/^(mixamorig)?RightHand$/i.test(n) || /(^|_)R_Hand$/.test(n))) rightHandBone = o;
         }
       });
       if (!headBone) {
@@ -267,6 +471,7 @@
           if (o.isBone && /head/i.test(o.name) && !/top_end/i.test(o.name) && !headBone) headBone = o;
         });
       }
+      setClipAlias();
       const idle = clips.Idle || gltf.animations[0];
       if (idle) {
         baseAction = mixer.clipAction(idle);
@@ -274,6 +479,7 @@
         currentAction = baseAction;
       }
       loadTip.remove();
+      initExpression();
       onModelReady();
     }, undefined, () => {
       loadTip.textContent = '模型加载失败，检查资源文件';
@@ -289,6 +495,8 @@
 
     const backToIdle = () => {
       if (!mixer) return;
+      // 坐姿是持续状态，不能被一次性动作的 finished 事件顶掉
+      if (sitting) return;
       const idle = baseAction;
       if (currentAction && currentAction !== idle) {
         currentAction.fadeOut(0.18);
@@ -298,14 +506,144 @@
     };
 
     const playAction = (name, { hold = 0 } = {}) => {
-      if (!mixer || !clips[name]) return false;
-      const next = mixer.clipAction(clips[name]);
+      if (!mixer) return false;
+      const key = resolveClip(name);
+      if (!key) return false;
+      const next = mixer.clipAction(clips[key]);
       next.setLoop(THREE.LoopOnce);
       next.clampWhenFinished = false;
       if (currentAction && currentAction !== next) currentAction.fadeOut(0.15);
       next.reset().fadeIn(0.15).play();
       currentAction = next;
       return true;
+    };
+
+    /* ---------- 表情与口型 ---------- */
+    // 表情走 morphTarget 通道，和骨骼动画互不干扰，所以可以在动作播放期间
+    // 同时改表情，不会被 mixer 覆盖（这也是 VRM 生态的通行做法）。
+
+    const EXPR = {};            // 语义名 -> morph 名字
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const exprTarget = {};      // morph 名字 -> 当前值（用于平滑逼近）
+    const EXPR_KEYS = ['Joy', 'Fun', 'Angry', 'Sorrow', 'Surprised', 'Blink', 'Blink_L', 'Blink_R', 'A', 'I', 'U', 'E', 'O'];
+
+    const initExpression = () => {
+      if (!faceMesh || !faceIndex) return;
+      for (const k of EXPR_KEYS) if (k in faceIndex) EXPR[k] = k;
+      // VRM 里 Joy=开心、Fun=活泼；老素材可能叫 Happy/Smile
+      for (const k of Object.keys(faceIndex)) {
+        if (/^(Happy|Smile)$/i.test(k) && !EXPR.Joy) EXPR.Joy = k;
+      }
+    };
+
+    const setExpression = (name, value = 1) => {
+      const key = EXPR[name] || (name in faceIndex ? name : null);
+      if (!key) return false;
+      exprTarget[key] = clamp(value, 0, 1);
+      return true;
+    };
+
+    const clearExpression = () => { for (const k in exprTarget) exprTarget[k] = 0; };
+
+    // 心情 -> 表情映射。用函数声明（会被提升），因为 setMood 定义在前面。
+    function applyMoodFace(mood) {
+      if (!faceMesh) return;
+      clearExpression();
+      const map = {
+        happy: { Joy: 0.85 },
+        shy: { Joy: 0.5, Fun: 0.3 },
+        curious: { Surprised: 0.35 },
+        thinking: { Sorrow: 0.15 },
+        speaking: { Joy: 0.55 },
+        annoyed: { Angry: 0.6 },
+        sleepy: { Blink: 0.85 },
+        idle: {},
+      };
+      const preset = map[mood] || map.idle;
+      for (const k in preset) setExpression(k, preset[k]);
+    }
+
+    // 每帧把 morph 值平滑推向目标值，避免表情硬切。
+    const updateExpression = (dt) => {
+      if (!faceMesh || !faceIndex) return;
+      const k = 1 - Math.pow(0.001, dt);   // 与帧率无关的指数逼近
+      for (const name in exprTarget) {
+        const idx = faceIndex[name];
+        if (idx === undefined) continue;
+        const cur = faceMesh.morphTargetInfluences[idx] || 0;
+        const tgt = state.sleeping && name !== 'Blink' ? 0 : exprTarget[name];
+        faceMesh.morphTargetInfluences[idx] = cur + (tgt - cur) * k;
+      }
+    };
+
+    // 口型：随机在 A/I/U/E/O 之间切换，模拟说话时的嘴型变化。
+    const startMouth = () => { mouthPhase = { t: 0, next: 0.09, cur: 'A' }; };
+    const stopMouth = () => {
+      mouthPhase = null;
+      for (const v of ['A', 'I', 'U', 'E', 'O']) if (EXPR[v] || v in faceIndex) exprTarget[EXPR[v] || v] = 0;
+    };
+    const updateMouth = (dt) => {
+      if (!mouthPhase) return;
+      mouthPhase.t += dt;
+      if (mouthPhase.t >= mouthPhase.next) {
+        mouthPhase.t = 0;
+        mouthPhase.next = 0.07 + Math.random() * 0.09;
+        const vowels = ['A', 'I', 'U', 'E', 'O'].filter((v) => EXPR[v] || v in faceIndex);
+        for (const v of vowels) exprTarget[EXPR[v] || v] = 0;
+        if (vowels.length) {
+          const pickV = vowels[Math.floor(Math.random() * vowels.length)];
+          mouthPhase.cur = pickV;
+          exprTarget[EXPR[pickV] || pickV] = 0.55 + Math.random() * 0.45;
+        }
+      }
+    };
+
+    let _mouthTimer = null;
+    const speakMouth = (ms = 2000) => {
+      startMouth();
+      if (_mouthTimer) clearTimeout(_mouthTimer);
+      _mouthTimer = setTimeout(stopMouth, ms);
+    };
+
+    /* ---------- 自动眨眼 ---------- */
+    // 不眨眼的脸看起来像蜡像。这里做 2~5 秒的随机间隔，偶尔连眨两下。
+    // 眨眼直接写 morph，和 updateExpression 存在竞争：所以要放在
+    // updateExpression 之后执行，用独立的 blinkBlend 覆盖 Blink 通道。
+
+    let blinkNext = 1.2 + Math.random() * 2.5;
+    let blinkT = -1;          // -1 表示没在眨
+    let blinkQueue = 0;       // 连眨计数
+    let blinkBlend = 0;
+    const BLINK_DUR = 0.16;
+
+    const updateBlink = (dt) => {
+      if (!faceMesh || !faceIndex) return;
+      const key = EXPR.Blink || (faceIndex.Blink !== undefined ? 'Blink' : null);
+      if (!key) return;
+      blinkNext -= dt;
+      if (blinkT < 0 && blinkNext <= 0) {
+        blinkT = 0;
+        blinkNext = 2.0 + Math.random() * 3.0;
+        // 20% 概率连眨
+        if (Math.random() < 0.2) blinkQueue = 1;
+      }
+      if (blinkT >= 0) {
+        blinkT += dt;
+        const p = blinkT / BLINK_DUR;
+        // 0->1->0 的三角包络
+        blinkBlend = p < 0.5 ? p * 2 : Math.max(0, (1 - p) * 2);
+        if (blinkT >= BLINK_DUR) {
+          blinkT = -1;
+          blinkBlend = 0;
+          if (blinkQueue > 0) { blinkQueue--; blinkNext = 0.09; }
+        }
+        const idx = faceIndex[key];
+        if (idx !== undefined) {
+          // 睡着时本来就该闭眼，别让眨眼把它打开
+          const closedBase = state.sleeping ? 0.85 : 0;
+          faceMesh.morphTargetInfluences[idx] = Math.max(closedBase, blinkBlend);
+        }
+      }
     };
 
     const bounce = (strength = 1) => {
@@ -335,7 +673,6 @@
     let _appliedLook = null;
     const Y_AXIS = new THREE.Vector3(0, 1, 0);
     const X_AXIS = new THREE.Vector3(1, 0, 0);
-    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
     // 必须在 mixer.update() 之前调用。旧写法每帧把 headBone.quaternion 当作
     // rest 再叠加 look：当某个 clip 没有 Head 通道时 mixer 不会覆盖该值，
@@ -367,6 +704,32 @@
 
     /* ---------- 渲染循环 ---------- */
 
+    /* ---------- 取景自适应 ---------- */
+    // 站姿高 1.56m、坐姿只有约 1.06m。相机若固定按站姿取景，坐下后角色
+    // 会缩到画面下半部、头顶空出一大块。这里按当前姿态平滑调整相机的
+    // target 高度和距离，让两种姿态都居中且撑满画面。
+
+    const updateFraming = (dt) => {
+      if (!headBone) return;
+      const want = sitting ? SIT_TOP : STAND_TOP;
+      // 与帧率无关的指数逼近，约 0.35s 收敛完成
+      const k = 1 - Math.pow(0.002, dt);
+      if (Math.abs(frameTop - want) < 0.0005) { frameTop = want; return; }
+      frameTop += (want - frameTop) * k;
+
+      const baseTargetY = compactLayout ? 0.82 : 0.80;
+      const baseDist = compactLayout ? 3.46 : 3.02;
+      // 目标点上移到新的包围盒中心，距离按高度比例缩放
+      const targetY = baseTargetY * (frameTop / STAND_TOP);
+      const dist = baseDist * (frameTop / STAND_TOP) * 1.02;
+
+      controls.target.y += (targetY - controls.target.y) * k;
+      const dir = camera.position.clone().sub(controls.target).normalize();
+      const curDist = camera.position.distanceTo(controls.target);
+      const newDist = curDist + (dist - curDist) * k;
+      camera.position.copy(controls.target).addScaledVector(dir, newDist);
+    };
+
     const render = () => {
       requestAnimationFrame(render);
       const dt = clock.getDelta();
@@ -381,6 +744,10 @@
         root.rotation.y *= 0.94;
       }
       applyLook();
+      updateMouth(dt);
+      updateExpression(dt);
+      updateBlink(dt);
+      updateFraming(dt);
       controls.update();
       renderer.render(scene, camera);
     };
@@ -414,7 +781,7 @@
       wave();
       showBubble(state.bond >= 80 ? '你好啊，今天也一起加油吧。' : '你好啊！我在这里。');
       updateBond(2);
-      add('她抬起手朝你挥了挥：「你好啊。」', 'assistant');
+      add('她抬起手朝你挥了挥。', 'log');
       logEvent('assistant_greet');
     };
 
@@ -429,7 +796,7 @@
         : ['你好啊！是要握手吗？', '嗨，我在这里。', '你好啊，很高兴见到你。'];
       showBubble(pick(lines));
       updateBond(3);
-      add(`你碰到了她的${side === 'left' ? '左' : '右'}手，她抬起手回应了你。`, 'assistant');
+      add(`你碰到了她的${side === 'left' ? '左' : '右'}手，她抬手回应。`, 'log');
       logEvent('assistant_hand_touch', { side });
     };
 
@@ -441,7 +808,7 @@
       playAction('Pat') || nod();
       showBubble(pick(PAT_LINES));
       updateBond(4);
-      add('她被摸头了，看起来有点高兴。', 'assistant');
+      add('她被摸头了，看起来有点高兴。', 'log');
       logEvent('assistant_pat');
     };
 
@@ -461,8 +828,60 @@
       state.sleeping = true;
       setMood('sleepy');
       showBubble('那我先安静一会儿，你叫我一声就好。', 3200);
-      add('她闭上眼睛，进入了待机状态。', 'assistant');
+      add('她闭上眼睛，进入待机。', 'log');
       logEvent('assistant_rest');
+    };
+
+    /* ---------- 笑一个 / 坐下 ---------- */
+
+    const smile = () => {
+      if (state.busy) return;
+      state.lastActive = Date.now();
+      wakeUp();
+      setMood('happy', 3200);
+      setExpression('Joy', 1);
+      setExpression('Fun', 0.45);
+      playAction('IdleBreath');
+      showBubble(pick(['嗯，这样笑可以吗？', '嘿——被你看到啦。', '开心的时候就想笑。']));
+      updateBond(3);
+      add('她弯起眼睛笑了一下。', 'log');
+      logEvent('assistant_smile');
+    };
+
+    // 坐姿是循环动作，不是一次性动作：进坐姿后一直保持，再点一次站起来。
+    const toggleSit = () => {
+      if (state.busy) return;
+      state.lastActive = Date.now();
+      wakeUp();
+      const key = resolveClip('Sit');
+      if (!key) {
+        setMood('annoyed', 1600);
+        showBubble('这个模型还没有坐下的动作。');
+        return;
+      }
+      if (sitting) {
+        sitting = false;
+        const idle = baseAction;
+        if (idle) {
+          if (currentAction && currentAction !== idle) currentAction.fadeOut(0.35);
+          idle.reset().fadeIn(0.35).play();
+          currentAction = idle;
+        }
+        setMood('idle');
+        showBubble('站起来了。');
+        add('她重新站了起来。', 'log');
+      } else {
+        sitting = true;
+        const act = mixer.clipAction(clips[key]);
+        act.setLoop(THREE.LoopRepeat);
+        if (currentAction && currentAction !== act) currentAction.fadeOut(0.35);
+        act.reset().fadeIn(0.35).play();
+        currentAction = act;
+        setMood('happy', 3000);
+        showBubble(pick(['那我在你旁边坐一会儿。', '坐着聊也挺好的。', '这样舒服多了。']));
+        add('她坐下来，安静地待在你旁边。', 'log');
+      }
+      logEvent('assistant_sit', { sitting });
     };
 
     const wakeUp = () => {
@@ -602,11 +1021,29 @@
 
     /* ---------- 聊天 ---------- */
 
+    // who 可以是 'assistant' / 'user' / 'log'。
+    // 'log' 是动作叙述（"她抬起手朝你挥了挥"），用竖线旁注样式，不和对话抢权重。
     const add = (text, who) => {
+      // 连续相同内容合并成一条，避免反复点同一个按钮堆出一堵墙。
+      // pending（"正在思考…"）是临时占位，不参与合并。
+      const last = messages.lastElementChild;
+      if (who && !who.includes('pending') && last && last.dataset.text === text) {
+        const n = Number(last.dataset.count || 1) + 1;
+        last.dataset.count = n;
+        last.textContent = `${text} ×${n}`;
+        messages.scrollTop = messages.scrollHeight;
+        return last;
+      }
       const el = document.createElement('div');
       el.className = `message ${who}`;
       el.textContent = text;
+      el.dataset.text = text;
       messages.appendChild(el);
+      // 动作叙述只保留最近 40 条，真正的对话不限制
+      if (who === 'log') {
+        const logs = messages.querySelectorAll('.message.log');
+        if (logs.length > 40) logs[0].remove();
+      }
       messages.scrollTop = messages.scrollHeight;
       return el;
     };
@@ -615,10 +1052,27 @@
       state.busy = value;
       if (value && mood) setMood(mood);
       if (!value) setMood(state.sleeping ? 'sleepy' : 'idle');
+      // 发送键进入忙碌态，避免连点重复提交
+      const send = document.querySelector('.send-btn');
+      if (send) {
+        send.disabled = Boolean(value);
+        const lbl = send.lastChild;
+        if (lbl && lbl.nodeType === 3) lbl.textContent = value ? ' 思考中…' : ' 发送';
+      }
     };
 
-    const updatePinLabel = (value) => { pin.textContent = value ? '置顶：开' : '置顶：关'; };
-    const updateModeLabel = (value) => { mode.textContent = value ? '恢复聊天窗口' : '悬浮机器人'; };
+    // 按钮状态不靠文字长度变化来表达（"置顶：关"→"置顶：开"会让按钮宽度跳），
+    // 改用 aria-pressed 驱动配色 + 圆点，文字固定。
+    const updatePinLabel = (value) => {
+      pin.setAttribute('aria-pressed', value ? 'true' : 'false');
+      pin.title = value ? '已置顶 · 点击取消' : '让窗口始终显示在最前面';
+    };
+    const updateModeLabel = (value) => {
+      const lbl = document.querySelector('#modeLabel');
+      if (lbl) lbl.textContent = value ? '还原' : '悬浮';
+      mode.setAttribute('aria-pressed', value ? 'true' : 'false');
+      mode.title = value ? '还原成聊天窗口' : '切换到桌面角落的悬浮机器人模式';
+    };
 
     const applyMode = (modeName) => {
       const compact = modeName === 'compact';
@@ -635,13 +1089,40 @@
     if (window.desktop) {
       window.desktop.getAlwaysOnTop().then(updatePinLabel);
       window.desktop.getMode().then((value) => applyMode(value ? 'compact' : 'normal'));
-      pin.addEventListener('click', async () => updatePinLabel(await window.desktop.setAlwaysOnTop(!(pin.textContent === '置顶：开'))));
-      mode.addEventListener('click', async () => applyMode((await window.desktop.setMode(!document.body.classList.contains('compact'))) ? 'compact' : 'normal'));
+      // 状态以 aria-pressed 为准，不用文字内容判断（文字已固定成"置顶"）
+      pin.addEventListener('click', async () => {
+        const on = pin.getAttribute('aria-pressed') === 'true';
+        updatePinLabel(await window.desktop.setAlwaysOnTop(!on));
+      });
+      // 切换模式。这里是"先有背景色、再消失"的真正修复点。
+      //
+      // 原来的写法是：
+      //   await setMode(...)  ← 等主进程把窗口缩完
+      //   然后才 applyMode    ← 这时才把页面变透明
+      // 于是窗口已经缩成 360×400 了，页面还停在深色卡片布局上，
+      // 用户在"缩小那一刻"看到的就是一整块深色，等下一帧才消失。
+      //
+      // 现在把顺序倒过来：先切样式（同步，立即生效），再让主进程缩窗口。
+      // 缩小的时候页面已经是透明紧凑布局，深色根本来不及露出来。
+      //
+      // 而且缩小方向上样式只可能是"变透明"，先切一定不会更差；
+      // 主进程返回后再用真实返回值校正一次，防止预判出错。
+      mode.addEventListener('click', async () => {
+        const target = !document.body.classList.contains('compact');
+        // 1. 先切样式：缩小方向立刻变透明，不等任何人
+        applyMode(target ? 'compact' : 'normal');
+        // 2. 再让主进程改窗口几何
+        const value = await window.desktop.setMode(target);
+        // 3. 用真实结果校正（正常情况下与 target 一致，这里只是兜底）
+        applyMode(value ? 'compact' : 'normal');
+      });
       window.desktop.onModeChanged(applyMode);
     }
 
     document.querySelector('#act-hello').addEventListener('click', greet);
     document.querySelector('#act-pat').addEventListener('click', pat);
+    document.querySelector('#act-smile').addEventListener('click', smile);
+    document.querySelector('#act-sit').addEventListener('click', toggleSit);
     document.querySelector('#act-rest').addEventListener('click', rest);
 
     document.querySelector('#voice').addEventListener('click', () => {
@@ -679,6 +1160,8 @@
         setBusy(false);
         setMood('speaking', 2600);
         happyPose();
+        // 嘴型持续时长按回复长度估，最短 1.2s，最长 8s
+        speakMouth(Math.min(8000, Math.max(1200, data.reply.length * 90)));
         add(data.reply, 'assistant');
         showBubble('说完了，你接着讲。');
         statusEl.textContent = '后端已连接 · 数据已记录';
@@ -699,6 +1182,20 @@
       clips: () => Object.keys(clips),
       playing: () => (currentAction ? currentAction.getClip().name : null),
       playAction: (name) => playAction(name),
+      resolveClip: (name) => resolveClip(name),
+      expressions: () => (faceMesh ? Object.keys(faceIndex) : []),
+      faceValues: () => {
+        if (!faceMesh) return {};
+        const out = {};
+        for (const k in faceIndex) {
+          const v = faceMesh.morphTargetInfluences[faceIndex[k]];
+          if (v > 0.001) out[k] = Number(v.toFixed(3));
+        }
+        return out;
+      },
+      setExpression: (name, v) => setExpression(name, v),
+      smile: () => smile(), sit: () => toggleSit(),
+      speakMouth: (ms) => speakMouth(ms),
       handAt: (x, y) => handAt(x, y), handScreen: () => handScreen(),
       pickModel: (x, y) => pickModel(x, y),
       viewportRect: () => { const r = viewport.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; },
