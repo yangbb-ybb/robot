@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, globalShortcut } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const http = require('http');
@@ -391,6 +391,14 @@ function createWindow() {
   });
 
   mainWindow.loadURL('http://127.0.0.1:3000/');
+  // 本地看报错：Option+Command+I（Windows 是 Ctrl+Shift+I）。
+  // 页面脚本的报错、接口返回都在这里，不用再猜界面上那一句"连接失败"。
+  mainWindow.webContents.on('before-input-event', (_event, input) => {
+    const key = (input.key || '').toLowerCase();
+    const mac = input.meta && input.alt && key === 'i';
+    const win = input.control && input.shift && key === 'i';
+    if (input.type === 'keyDown' && (mac || win)) mainWindow.webContents.toggleDevTools();
+  });
   if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) mainWindow.setWindowButtonVisibility(true);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   // 点击窗口左上角关闭按钮时真正退出，避免用户以为已经退出但进程仍驻留。
@@ -423,6 +431,7 @@ function createTrayMenu() {
   }
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示助手', click: showMainWindow },
+    { label: '打开开发者工具', click: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.webContents.openDevTools({ mode: 'detach' }); } } },
     { label: '隐藏窗口', click: () => { if (mainWindow) mainWindow.hide(); } },
     { type: 'separator' },
     { label: '窗口置顶', type: 'checkbox', checked: settings.alwaysOnTop, click: (item) => setAlwaysOnTop(item.checked) },

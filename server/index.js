@@ -164,8 +164,22 @@ function buildSystemPrompt(cfg, extra) {
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload, null, 2);
+  if (status >= 400 && payload && payload.error) res.locals = { error: String(payload.error).slice(0, 300) };
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(body);
+}
+
+// 接口日志写在本地，不上传。
+// 启动应用时终端被 Electron 吃掉，界面上又只显示一句"连接失败"，
+// 所以单独落一份文件，出问题直接打开看。
+const apiLogFile = path.join(DATA_DIR, 'api.log');
+function logApi(line) {
+  const text = `[${new Date().toISOString()}] ${line}\n`;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(apiLogFile, text);
+  } catch { /* 日志写不了不能影响接口本身 */ }
+  if (process.env.ASSISTANT_API_LOG === '1') process.stderr.write(text);
 }
 
 function readBody(req) {
@@ -353,6 +367,16 @@ function serveStatic(req, res) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const started = Date.now();
+  const reqUrl = req.url || '/';
+  res.on('finish', () => {
+    if (!reqUrl.startsWith('/api/')) return;
+    // 静态资源和健康检查太频繁，不记。接口失败一定记，成功的聊天也记，
+    // 否则"模型超时"这种最常见的问题在日志里是空白。
+    if (reqUrl.startsWith('/api/health') && res.statusCode < 400) return;
+    const detail = res.statusCode >= 400 && res.locals && res.locals.error ? ` ${res.locals.error}` : '';
+    logApi(`${req.method} ${reqUrl} -> ${res.statusCode} ${Date.now() - started}ms${detail}`);
+  });
   const url = new URL(req.url, 'http://127.0.0.1');
   const pathname = url.pathname;
 
