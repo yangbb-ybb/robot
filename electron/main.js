@@ -60,6 +60,21 @@ function setCompactMode(value) {
     const workArea = screen.getPrimaryDisplay().workArea;
     mainWindow.setPosition(workArea.x + workArea.width - 380, workArea.y + workArea.height - 420);
     mainWindow.setSkipTaskbar(true);
+    // 缩小后必须 reload —— 这一句是"透明背景"的关键，不要删。
+    //
+    // 实测：窗口从 1180×760 缩到 360×400 之后，Chromium 的合成层不会
+    // 重新应用 transparent，页面自己明明全是 rgba(0,0,0,0)（连 canvas
+    // 四角 alpha 都是 0），窗口却整块被涂成 #12151a 的深色卡片。
+    // 把 body 的 innerHTML 清空都没用 —— 那个深色不在 DOM 里。
+    //
+    // 试过无效的手段：setBackgroundColor('#00000000')、setHasShadow(false)、
+    // hide→setSize→show、webContents.invalidate()、改 color-scheme、
+    // 去掉 titleBarStyle / visualEffectState / trafficLightPosition。
+    //
+    // 唯一有效的是 reload：让渲染进程重新初始化，透明才会重新生效。
+    // 因为此时页面已经处在悬浮尺寸、且 compact 类会由宽度自愈立刻补上，
+    // reload 后画面直接就是透明紧凑态，看不到中间过程。
+    mainWindow.webContents.reload();
   } else {
     if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) mainWindow.setWindowButtonVisibility(true);
     mainWindow.setSkipTaskbar(false);

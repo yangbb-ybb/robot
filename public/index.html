@@ -329,12 +329,12 @@
 
     // 朝向层。默认【不转】，模型朝哪就朝哪。
     //
-    // 这里踩过一个坑：早先写死 facing.rotation.y = Math.PI，理由是
-    // "VRM 0.x 规范面部朝 -Z，相机在 +Z，要转 180 度"。
+    // 这里踩过一个坑：早先无条件把这一层转 180 度，理由是
+    // "VRM 0.x 规范面部朝 -Z，相机在 +Z，要转半圈"。
     // 那个理由是成立的 —— 但只对 VRM 导出的模型成立。
     // 现在这个 assistant.glb 是 Blender 直接导出的普通网格
     // （asset.generator = "Khronos glTF Blender I/O"，无 VRM 扩展，
-    //  无骨骼无动画），它的正面本来就在 +Z，再转 180 度就变成背对用户了。
+    //  无骨骼无动画），它的正面本来就在 +Z，再转半圈就变成背对用户了。
     //
     // 所以改成：先按 0 度摆好，加载完检测到确实是 VRM 0.x 才补转 180 度
     // （见下面 GLB 加载回调里的 detectVrmFacing）。这样换回 VRoid 素材也
@@ -402,17 +402,70 @@
     // 那条路径不依赖任何事件时序，才是真正消掉中间态的地方。
     const COMPACT_MAX_WIDTH = 560;
     const syncModeByWidth = () => {
-      // 只做一件事：窗口被缩到悬浮尺寸时，无条件先把背景变透明。
+      // 只做一件事：窗口处在悬浮尺寸时，确保背景是透明的。
       //
       // 绝不反向操作（不去掉 compact），因为"退出悬浮"只有一条合法路径：
       // 用户点击或托盘菜单。宽度变大不代表用户想回完整窗口——
       // 主进程恢复尺寸时也会触发这里，两边都改就会互相打架。
-      //
-      // 这里是兜底：正常路径是点击时先切样式（见 mode 点击处理），
-      // 那条不依赖事件时序。万一 IPC 迟到，宽度变化还能把背景救回来。
       if (window.innerWidth <= COMPACT_MAX_WIDTH) document.body.classList.add('compact');
     };
     window.addEventListener('resize', syncModeByWidth);
+    // 光靠 resize 事件不够可靠。
+    //
+    // 实测在软件渲染（以及某些合成器节流场景）下，窗口从 1180 缩到 360
+    // 可能只触发一次 resize，而且会晚到几百毫秒；一旦那一次因为页面
+    // 还在初始化而错过，就再也不会重试 —— 结果就是窗口已经小了，
+    // 页面却停在正常模式的深色圆角卡片上，正好是"透明背景没了"的样子。
+    //
+    // 要实现的效果有两条，而且这两条会互相打架，得同时满足：
+    //
+    //   1) 窗口窄了（不管是缩过去的，还是一启动就是窄的），背景必须是透明的；
+    //   2) 用户点了"还原"后，不能有任何东西把 compact 加回来。
+    //
+    // 难点在第 2 条：点"还原"时页面会先同步去掉 compact，而主进程要过几十
+    // 毫秒才把窗口放大，这中间页面确实还是 360 宽。所以"只看宽度就补 compact"
+    // 一定会把用户刚点的还原顶掉。
+    //
+    // 这里踩过一个大坑：早先用"宽度发生变化才允许补"来绕这个矛盾，结果
+    // 【窗口一启动就是悬浮尺寸】时宽度从头到尾没变过，补偿永远不触发 ——
+    // 页面就一直停在正常模式的深色圆角卡片上。这正是"透明背景没了"。
+    //
+    // 所以别再靠宽度变化与否来推断意图。改成记一个显式意图：
+    //   explicitNormal = true  表示用户已明确要求回完整窗口；
+    //   其余情况（未表态、或要求悬浮）都允许按宽度补 compact。
+    // 这样启动即窄能补、缩过去能补、点了还原不会被顶掉，三条都对。
+    let explicitNormal = false;
+    const checkWidth = () => {
+      const width = window.innerWidth;
+      // 宽度回到完整窗口尺寸：意图标记立刻失效，下次缩小照常补。
+      //
+      // 这一句必须**每次**都先执行，不能等到 narrow 的分支里才判断。踩过的坑：
+      // 点还原时页面先把标记置 true，而主进程放大窗口后 innerWidth 更新会有
+      // 几十毫秒延迟；若只在 narrow 分支里清除标记，那一次判到大宽度时
+      // 标记还没被清，之后再次缩小就再也不补 compact 了 —— 表现为"第二次
+      // 缩小又不透明了"。
+      if (width > COMPACT_MAX_WIDTH) {
+        explicitNormal = false;
+        return;
+      }
+      // 用户已明确要求回完整窗口（此刻窗口还没放大），不要顶掉他的操作
+      if (explicitNormal) return;
+      document.body.classList.add('compact');
+    };
+    // 两条通道一起盯，谁先到都算数：
+    //
+    //   · requestAnimationFrame：平时逐帧，最快；
+    //   · setInterval：requestAnimationFrame 在窗口被遮挡、窗口失焦、
+    //     或合成器降频时会【整段暂停】，那时它就不再是兜底而是彻底停摆。
+    //
+    // 间隔取 120ms：这里只读一次 innerWidth 再比一个数字，开销可以忽略；
+    // 换来的是最坏情况下 120ms 内一定纠正过来。重复调用无副作用
+    //（syncModeByWidth 本身就是幂等的加类操作）。
+    (function frameWatch() {
+      checkWidth();
+      requestAnimationFrame(frameWatch);
+    })();
+    setInterval(checkWidth, 120);
 
     new GLTFLoader().load('/assets/assistant.glb', (gltf) => {
       model = gltf.scene;
@@ -1088,7 +1141,14 @@
 
     if (window.desktop) {
       window.desktop.getAlwaysOnTop().then(updatePinLabel);
-      window.desktop.getMode().then((value) => applyMode(value ? 'compact' : 'normal'));
+      // 初始同步。原则上以主进程为准，但有一种情况必须让宽度说话：
+      // 主进程报 normal（它会自己设 1180），而窗口实际已经是悬浮尺寸。
+      // 这时如果听主进程的，页面就会画成深色卡片铺满 360×400 的窗口 ——
+      // 正好是"透明背景没了"的样子。窗口尺寸是硬事实，以它为准更安全。
+      window.desktop.getMode().then((value) => {
+        const byWidth = window.innerWidth <= COMPACT_MAX_WIDTH;
+        applyMode(byWidth || value ? 'compact' : 'normal');
+      });
       // 状态以 aria-pressed 为准，不用文字内容判断（文字已固定成"置顶"）
       pin.addEventListener('click', async () => {
         const on = pin.getAttribute('aria-pressed') === 'true';
@@ -1109,14 +1169,22 @@
       // 主进程返回后再用真实返回值校正一次，防止预判出错。
       mode.addEventListener('click', async () => {
         const target = !document.body.classList.contains('compact');
+        // 记下用户意图。点"还原"时窗口还没放大（页面仍是 360 宽），
+        // 必须立刻置位，否则宽度自愈会把这几十毫秒的窄窗误判成"该悬浮"。
+        explicitNormal = !target;
         // 1. 先切样式：缩小方向立刻变透明，不等任何人
         applyMode(target ? 'compact' : 'normal');
         // 2. 再让主进程改窗口几何
         const value = await window.desktop.setMode(target);
         // 3. 用真实结果校正（正常情况下与 target 一致，这里只是兜底）
+        explicitNormal = !value;
         applyMode(value ? 'compact' : 'normal');
       });
-      window.desktop.onModeChanged(applyMode);
+      // 主进程广播（托盘菜单等）同样是显式指令，以它为准并更新意图标记
+      window.desktop.onModeChanged((modeName) => {
+        explicitNormal = modeName !== 'compact';
+        applyMode(modeName);
+      });
     }
 
     document.querySelector('#act-hello').addEventListener('click', greet);
