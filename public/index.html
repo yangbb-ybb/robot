@@ -236,6 +236,35 @@
 
     /* select 复用 .input 的外观，但要单独处理原生箭头 */
     select.input { appearance: none; -webkit-appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, #7d8796 50%), linear-gradient(135deg, #7d8796 50%, transparent 50%); background-position: calc(100% - 16px) 16px, calc(100% - 11px) 16px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; cursor: pointer; }
+
+    /* 搜索结果旁注。
+       为什么不做成"点开一个新页面"：用户是在读完回答后立刻想核实某个数字，
+       跳到别的地方会丢掉上下文。所以就地展开，不离开对话。 */
+    .search-note { display: flex; flex-direction: column; gap: 8px; }
+    .search-note .sn-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .search-note .sn-toggle { padding: 0; border: 0; background: none; color: #8fb0d4; font-size: 12.5px; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(143, 176, 212, .35); }
+    .search-note .sn-toggle:hover { color: #b6cde8; background: none; text-decoration-color: rgba(182, 205, 232, .8); }
+    .search-note .sn-meta { font-size: 11.5px; color: #6f7a89; }
+    .search-note .sn-body { display: none; flex-direction: column; gap: 9px; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, .07); border-radius: 10px; background: rgba(255, 255, 255, .022); }
+    .search-note.open .sn-body { display: flex; }
+    .sn-item { display: flex; flex-direction: column; gap: 3px; }
+    .sn-item .sn-title { font-size: 12.5px; color: #cfd8e3; font-weight: 500; line-height: 1.45; }
+    .sn-item .sn-text { font-size: 12px; color: #8b95a3; line-height: 1.6; }
+    .sn-item .sn-url { font-size: 11px; color: #5f7fa3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sn-empty { font-size: 12px; color: #6f7a89; }
+
+    /* 搜索调试：一个输入框 + 原始结果列表。
+       区隔感要够强（虚线框 + 灰标题），否则用户会以为这也是正常流程的一部分。 */
+    .debug-box { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px 12px; border: 1px dashed rgba(255, 255, 255, .13); border-radius: 10px; background: rgba(255, 255, 255, .015); }
+    .debug-box::before { content: '调试 · 直接查看后端原始结果'; font-size: 11px; letter-spacing: .02em; color: #6f7a89; }
+    .debug-row { display: flex; gap: 8px; }
+    .debug-row .input { flex: 1 1 auto; height: 33px; font-size: 12.5px; }
+    .debug-row .btn-line { height: 33px; padding: 0 12px; font-size: 12.5px; }
+    .debug-out { display: flex; flex-direction: column; gap: 9px; }
+    .debug-out:empty { display: none; }
+    .debug-out .sn-item { padding-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+    .debug-out .sn-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .debug-pre { max-height: 160px; overflow: auto; margin: 0; padding: 9px 10px; border-radius: 8px; background: #0b0f13; color: #93a2b4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
     .chip { height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12px; color: #9aa3af; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .10); transition: background .16s ease, color .16s ease, border-color .16s ease; }
     .chip:hover { color: #dfe5ec; background: rgba(255, 255, 255, .085); border-color: rgba(255, 255, 255, .18); }
     .chip[aria-pressed="true"] { color: #e6eef8; background: rgba(148, 178, 216, .16); border-color: rgba(148, 178, 216, .40); }
@@ -466,6 +495,17 @@
               <button id="testSearch" class="link-btn" type="button">测试搜索</button>
               <span class="hint" id="searchTestState"></span>
             </div>
+
+            <!-- 搜索调试：直接看后端搜回了什么，不经过模型。
+                 用来分辨"搜到的内容就不对"和"模型读懂了但表达不同"。 -->
+            <div class="debug-box">
+              <div class="debug-row">
+                <input id="debugQuery" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="输入关键词，看后端原始搜索结果">
+                <button id="debugSearch" class="btn-line ghost" type="button">查一下</button>
+              </div>
+              <div id="debugState" class="hint"></div>
+              <div id="debugOut" class="debug-out"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -527,6 +567,8 @@
       bondText.textContent = `亲和度 Lv.${level}`;
     };
 
+    // 心情 -> 表情映射。用函数声明（会被提升），因为 setMood 定义在前面。
+
     const setMood = (next, holdMs) => {
       state.mood = next;
       ring.dataset.mood = next === 'curious' ? 'idle' : next;
@@ -534,7 +576,8 @@
       // NoToneMapping 下 toneMappingExposure 不生效。睡着的视觉表现交给
       // Blink 表情（applyMoodFace 里已经映射）和下面 render 里的 mixer 减速。
       state.sleepFactor = next === 'sleepy' ? 1 : 0;
-      applyMoodFace(next);
+      // 三维场景没起来时这个函数还不存在，心情文字照样要能改。
+      if (typeof applyMoodFace === 'function') applyMoodFace(next);
       if (state.moodTimer) clearTimeout(state.moodTimer);
       if (holdMs) {
         state.moodTimer = setTimeout(() => {
@@ -562,6 +605,9 @@
     const STAND_TOP = 1.56;     // 站姿头顶（脚底 y=0）
     const SIT_TOP = 1.06;       // 坐姿头顶（实测 head_y 0.963 + 头发约 0.1）
     let frameTop = STAND_TOP;
+    // 模型加载后按真实包围盒记下的取景。没有骨骼的模型用这个，
+    // 否则切悬浮窗时相机又会回到"站着的人"那个位置。
+    let fittedView = null;
 
     const applyCameraLayout = (compact) => {
       compactLayout = Boolean(compact);
@@ -570,16 +616,34 @@
       // 当前模型是 VRoid 系角色（身高约 1.55m、脚底 y=0），取景按这个尺度算：
       // 视锥在 target 处的高度 = 2 * dist * tan(fov/2)，fov=34 时约 0.61 * dist。
       // 坐姿/站姿的高度差异由 updateFraming() 每帧平滑处理，这里只设基准。
-      const baseY = compactLayout ? 0.82 : 0.80;
-      const baseDist = compactLayout ? 3.46 : 3.02;
-      const ratio = (typeof frameTop === 'number' ? frameTop : 1.56) / 1.56;
-      controls?.target?.set(0, baseY * ratio, 0);
-      camera.position.set(0, baseY * ratio, baseDist * ratio);
+      if (fittedView) {
+        const { center, dist } = fittedView;
+        const d = dist * (compactLayout ? 1.15 : 1);
+        controls?.target?.copy(center);
+        camera.position.set(center.x, center.y, center.z + d);
+      } else {
+        const baseY = compactLayout ? 0.82 : 0.80;
+        const baseDist = compactLayout ? 3.46 : 3.02;
+        const ratio = (typeof frameTop === 'number' ? frameTop : 1.56) / 1.56;
+        controls?.target?.set(0, baseY * ratio, 0);
+        camera.position.set(0, baseY * ratio, baseDist * ratio);
+      }
       camera.updateProjectionMatrix();
     };
     camera.position.set(0, 0.80, 3.02);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    let faceMesh = null, faceIndex = {}, mouthPhase = null;
+    let leftHandBone = null, rightHandBone = null;
+    let spinSpeed = 0;
+    let model = null, mixer = null, headBone = null, clips = {}, skeletonMeshes = [];
+    let sitting = false;
+    let baseAction = null, currentAction = null;
+    let renderer = null;
+    // 动作函数定义在下面的 try 里。try 失败时它们不存在，
+    // 聊天按钮不能因此报错，所以只往这个对象里登记成功创建的函数。
+    const poses = {};
+    try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     // 这个模型的材质实测是 MeshPhysicalMaterial（PBR 受光材质），
@@ -652,14 +716,8 @@
     facing.rotation.y = 0;
     root.add(facing);
 
-    let model = null, mixer = null, headBone = null, clips = {}, skeletonMeshes = [];
-    let leftHandBone = null, rightHandBone = null;
-    let faceMesh = null, faceIndex = {}, mouthPhase = null;
-    let sitting = false;
-    let baseAction = null, currentAction = null;
     const LOOK_SIGN = { yaw: 1, pitch: 1 };
     let clock = new THREE.Clock();
-    let spinSpeed = 0;
 
     // 动作别名。模型换了动作库后，代码里按语义调用的名字要能落到实际 clip 上，
     // 不要散落一堆 if 判断。resolveClip 找不到就返回 null，调用方自然退回兜底。
@@ -684,6 +742,7 @@
     };
 
     const resize = () => {
+      if (!renderer) return;
       const w = viewport.clientWidth || 1, h = viewport.clientHeight || 1;
       renderer.setPixelRatio(window.devicePixelRatio || 1);
       renderer.setSize(w, h, false);
@@ -867,6 +926,26 @@
       }
       loadTip.remove();
       initExpression();
+      // 取景按模型自己的包围盒来，不按"站立的人"假设。
+      // 现在这个 glb 是平放的道具（长约 1.2、高只有 0.3，还绕 X 转了 90 度），
+      // 相机若仍盯着 y=0.8、距离 3 米，它就缩成画面底部的一条缝。
+      const bounds = new THREE.Box3().setFromObject(model);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      if (size.length() > 0.001) {
+        const fit = Math.max(size.x, size.y, size.z);
+        frameTop = Math.max(0.2, center.y + size.y / 2);
+        const dist = fit / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) * 1.35;
+        fittedView = { center: center.clone(), dist };
+        controls.target.copy(center);
+        camera.position.set(center.x, center.y, center.z + dist);
+        camera.near = Math.max(0.01, dist / 100);
+        camera.far = dist * 20;
+        camera.updateProjectionMatrix();
+        console.info('[assistant] 按包围盒取景',
+          'size', size.toArray().map(n => Number(n.toFixed(3))),
+          'center', center.toArray().map(n => Number(n.toFixed(3))));
+      }
       onModelReady();
     }, undefined, () => {
       loadTip.textContent = '模型加载失败，检查资源文件';
@@ -932,23 +1011,6 @@
 
     const clearExpression = () => { for (const k in exprTarget) exprTarget[k] = 0; };
 
-    // 心情 -> 表情映射。用函数声明（会被提升），因为 setMood 定义在前面。
-    function applyMoodFace(mood) {
-      if (!faceMesh) return;
-      clearExpression();
-      const map = {
-        happy: { Joy: 0.85 },
-        shy: { Joy: 0.5, Fun: 0.3 },
-        curious: { Surprised: 0.35 },
-        thinking: { Sorrow: 0.15 },
-        speaking: { Joy: 0.55 },
-        annoyed: { Angry: 0.6 },
-        sleepy: { Blink: 0.85 },
-        idle: {},
-      };
-      const preset = map[mood] || map.idle;
-      for (const k in preset) setExpression(k, preset[k]);
-    }
 
     // 每帧把 morph 值平滑推向目标值，避免表情硬切。
     const updateExpression = (dt) => {
@@ -1136,11 +1198,40 @@
       updateBlink(dt);
       updateFraming(dt);
       controls.update();
-      renderer.render(scene, camera);
+      if (renderer) renderer.render(scene, camera);
     };
+    Object.assign(poses, { wave, waveLeft, shake, thinkPose, happyPose, speakMouth, playAction });
     render();
+    } catch (error) {
+      console.warn('3D 场景初始化失败，聊天和设置仍然可用：', error && error.message);
+      if (loadTip) loadTip.textContent = '3D 场景不可用，聊天不受影响';
+    }
+
+    function applyMoodFace(mood) {
+      if (!faceMesh) return;
+      clearExpression();
+      const map = {
+        happy: { Joy: 0.85 },
+        shy: { Joy: 0.5, Fun: 0.3 },
+        curious: { Surprised: 0.35 },
+        thinking: { Sorrow: 0.15 },
+        speaking: { Joy: 0.55 },
+        annoyed: { Angry: 0.6 },
+        sleepy: { Blink: 0.85 },
+        idle: {},
+      };
+      const preset = map[mood] || map.idle;
+      for (const k in preset) setExpression(k, preset[k]);
+    }
 
     /* ---------- 互动反馈 ---------- */
+    // 三维场景初始化失败时，这些动作函数根本不存在。
+    // 聊天和设置不能因此一起死掉，所以统一从这里走，缺了就跳过。
+    const pose = (name, ...args) => {
+      const fn = poses[name];
+      if (typeof fn === 'function') fn(...args);
+    };
+
 
     const HELLO_LINES = ['我在。今天想先做哪一件事？', '嗨，我一直在这。', '你来了，我等你好久了。'];
     const PAT_LINES = ['唔……被摸头了。', '再摸一下，就一下。', '谢谢你，今天也辛苦了。'];
@@ -1163,9 +1254,9 @@
     const greet = () => {
       if (state.busy) return;
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       setMood('happy', 2400);
-      wave();
+      pose('wave');
       showBubble(state.bond >= 80 ? '你好啊，今天也一起加油吧。' : '你好啊！我在这里。');
       updateBond(2);
       add('她抬起手朝你挥了挥。', 'log');
@@ -1175,9 +1266,9 @@
     const handTouch = (side) => {
       if (state.busy) return;
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       setMood('happy', 2400);
-      (side === 'left' ? waveLeft() : wave());
+      pose(side === 'left' ? 'waveLeft' : 'wave');
       const lines = side === 'left'
         ? ['这只手也要打招呼吗？', '左手也举起来了。']
         : ['你好啊！是要握手吗？', '嗨，我在这里。', '你好啊，很高兴见到你。'];
@@ -1190,7 +1281,7 @@
     const pat = () => {
       if (state.busy) return;
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       setMood('shy', 2600);
       playAction('Pat') || nod();
       showBubble(pick(PAT_LINES));
@@ -1202,7 +1293,7 @@
     const poke = () => {
       if (state.busy) return;
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       const familiar = state.bond >= 120;
       setMood(familiar ? 'shy' : 'happy', 2200);
       bounce(0.8);
@@ -1224,7 +1315,7 @@
     const smile = () => {
       if (state.busy) return;
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       setMood('happy', 3200);
       setExpression('Joy', 1);
       setExpression('Fun', 0.45);
@@ -1239,7 +1330,7 @@
     const toggleSit = () => {
       if (state.busy) return;
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       const key = resolveClip('Sit');
       if (!key) {
         setMood('annoyed', 1600);
@@ -1277,6 +1368,9 @@
       setMood('curious', 1600);
       showBubble(pick(WAKE_LINES));
     };
+
+    poses.wakeUp = wakeUp;
+
 
     /* ---------- 命中检测: 点击手 vs 点击身体 ---------- */
 
@@ -1349,7 +1443,7 @@
       state.look.x *= 0.5; state.look.y *= 0.5;
     });
 
-    renderer.domElement.addEventListener('pointerdown', (event) => {
+    if (renderer) renderer.domElement.addEventListener('pointerdown', (event) => {
       state.dragging = true;
       state.dragMoved = false;
       state.lastActive = Date.now();
@@ -1364,7 +1458,7 @@
         if (delta > Math.PI) delta = Math.PI * 2 - delta;
         if (delta > 1.6) {
           setMood('annoyed', 1800);
-          shake();
+          pose('shake');
           showBubble(pick(DIZZY_LINES));
           state.dragMoved = true;
         } else if (delta > 0.07) {
@@ -1377,14 +1471,14 @@
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', endDrag);
 
-    renderer.domElement.addEventListener('click', (event) => {
+    if (renderer) renderer.domElement.addEventListener('click', (event) => {
       if (state.dragMoved) { state.dragMoved = false; return; }
       const side = handAt(event.clientX, event.clientY);
       if (side) handTouch(side);
       else poke();
     });
 
-    renderer.domElement.addEventListener('dblclick', () => { if (!state.busy) greet(); });
+    if (renderer) renderer.domElement.addEventListener('dblclick', () => { if (!state.busy) greet(); });
 
     /* ---------- 空闲与自主动作 ---------- */
 
@@ -1403,7 +1497,7 @@
       if (Date.now() - state.lastActive < 15000) return;
       setMood('curious', 1800);
       showBubble(pick(AMBIENT_LINES), 3000);
-      happyPose();
+      pose('happyPose');
     }, 32000);
 
     /* ---------- 聊天 ---------- */
@@ -1433,6 +1527,83 @@
       }
       messages.scrollTop = messages.scrollHeight;
       return el;
+    };
+
+    // 搜索结果旁注：默认收起，点开看每条结果的标题、摘要和链接。
+    // 这样"她到底查到了什么"是可验证的，而不是只能相信她。
+    const addSearchNote = (calls) => {
+      const queries = [...new Set(calls.map(t => t.query).filter(Boolean))];
+      const total = calls.reduce((n, t) => n + (t.count || 0), 0);
+      const slowest = Math.max(0, ...calls.map(t => t.latency || 0));
+
+      const wrap = document.createElement('div');
+      wrap.className = 'message log search-note';
+
+      const head = document.createElement('div');
+      head.className = 'sn-head';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sn-toggle';
+      btn.textContent = `联网查了：${queries.join('、') || '相关资料'}（${total} 条结果）`;
+      const meta = document.createElement('span');
+      meta.className = 'sn-meta';
+      meta.textContent = `· ${slowest}ms · 点击查看原始结果`;
+      head.append(btn, meta);
+
+      const body = document.createElement('div');
+      body.className = 'sn-body';
+
+      for (const call of calls) {
+        const items = call.results || [];
+        if (!items.length) {
+          const p = document.createElement('div');
+          p.className = 'sn-empty';
+          p.textContent = `「${call.query}」没有返回结果`;
+          body.appendChild(p);
+          continue;
+        }
+        for (const r of items) {
+          const item = document.createElement('div');
+          item.className = 'sn-item';
+          const t = document.createElement('div');
+          t.className = 'sn-title';
+          t.textContent = r.title || '(无标题)';
+          item.appendChild(t);
+          if (r.content) {
+            const c = document.createElement('div');
+            c.className = 'sn-text';
+            c.textContent = r.content;
+            item.appendChild(c);
+          }
+          if (r.url) {
+            // 链接点了在系统浏览器打开 —— 用户想核实来源时最直接的路径。
+            // 优先用主进程的 openExternal（渲染进程受 sandbox 限制，不能直接开外部链接）。
+            const u = document.createElement('a');
+            u.className = 'sn-url';
+            u.href = r.url;
+            u.textContent = r.url;
+            u.title = r.url;
+            u.addEventListener('click', (e) => {
+              if (window.desktop && window.desktop.openExternal) {
+                e.preventDefault();
+                window.desktop.openExternal(r.url);
+              }
+            });
+            item.appendChild(u);
+          }
+          body.appendChild(item);
+        }
+      }
+
+      btn.addEventListener('click', () => {
+        const open = wrap.classList.toggle('open');
+        meta.textContent = open ? '· 点击收起' : `· ${slowest}ms · 点击查看原始结果`;
+      });
+
+      wrap.append(head, body);
+      messages.appendChild(wrap);
+      messages.scrollTop = messages.scrollHeight;
+      return wrap;
     };
 
     const setBusy = (value, mood) => {
@@ -1648,6 +1819,102 @@
       } finally {
         btn.disabled = false;
       }
+    });
+
+    /* ---------- 搜索调试 ----------
+       直接问后端要原始结果，绕开模型。
+       目的很明确：当"她给的答案和你预期不一样"时，能立刻分清是
+         (a) 搜索本身就没搜到有用内容，还是
+         (b) 内容没问题，是模型理解/表达走偏了。
+       这两种情况的修法完全不同，不分开看就只能瞎猜。 */
+    const debugQuery = document.querySelector('#debugQuery');
+    const debugState = document.querySelector('#debugState');
+    const debugOut = document.querySelector('#debugOut');
+
+    const renderDebug = (data) => {
+      debugOut.textContent = '';
+      if (!data.results || !data.results.length) {
+        const p = document.createElement('div');
+        p.className = 'sn-empty';
+        p.textContent = '没有返回任何结果。换一个更具体的关键词试试。';
+        debugOut.appendChild(p);
+        return;
+      }
+      for (const r of data.results) {
+        const item = document.createElement('div');
+        item.className = 'sn-item';
+        const t = document.createElement('div');
+        t.className = 'sn-title';
+        t.textContent = r.title || '(无标题)';
+        item.appendChild(t);
+        if (r.content) {
+          const c = document.createElement('div');
+          c.className = 'sn-text';
+          c.textContent = r.content;
+          item.appendChild(c);
+        }
+        if (r.url) {
+          const u = document.createElement('a');
+          u.className = 'sn-url';
+          u.href = r.url;
+          u.textContent = r.url;
+          u.title = r.url;
+          u.addEventListener('click', (e) => {
+            if (window.desktop && window.desktop.openExternal) {
+              e.preventDefault();
+              window.desktop.openExternal(r.url);
+            }
+          });
+          item.appendChild(u);
+        }
+        debugOut.appendChild(item);
+      }
+
+      // 折叠展示"真正喂给模型的那段文本"。
+      // 如果原始结果看起来不错但她还是答偏了，问题就在这一层或模型身上。
+      if (data.modelInput) {
+        const details = document.createElement('details');
+        const sum = document.createElement('summary');
+        sum.textContent = '查看喂给模型的原文';
+        sum.style.cssText = 'font-size:11.5px;color:#6f7a89;cursor:pointer;';
+        const pre = document.createElement('pre');
+        pre.className = 'debug-pre';
+        pre.textContent = data.modelInput;
+        details.append(sum, pre);
+        debugOut.appendChild(details);
+      }
+    };
+
+    const runDebugSearch = async () => {
+      const q = debugQuery.value.trim();
+      if (!q) { debugState.textContent = '先输入关键词'; debugState.className = 'hint err'; return; }
+      debugState.textContent = '正在查…';
+      debugState.className = 'hint busy';
+      debugOut.textContent = '';
+      try {
+        const body = {
+          query: q,
+          search: { enabled: true, provider: cfgSearchProvider.value, baseUrl: cfgSearchBase.value.trim() }
+        };
+        const typed = cfgSearchKey.value.trim();
+        if (typed) body.search.apiKey = typed;
+        const res = await fetch('/api/search/debug', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || '搜索失败');
+        debugState.textContent = `${data.provider} · ${data.latency}ms · ${data.results.length} 条`;
+        debugState.className = 'hint ok';
+        renderDebug(data);
+      } catch (error) {
+        debugState.textContent = `失败：${error.message}`;
+        debugState.className = 'hint err';
+      }
+    };
+
+    document.querySelector('#debugSearch').addEventListener('click', runDebugSearch);
+    debugQuery.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runDebugSearch(); }
     });
 
     // 默认人设文本由服务端下发（服务端才是唯一真相源，改后端不用改前端）
@@ -1977,11 +2244,11 @@
       // 模型会看到同一句话出现两次 —— 表现就是它开始重复问"你刚说什么"。
       const history = collectHistory(20);
       state.lastActive = Date.now();
-      wakeUp();
+      pose('wakeUp');
       add(text, 'user');
       input.value = '';
       setBusy(true, 'thinking');
-      thinkPose();
+      pose('thinkPose');
       spinSpeed = 1.6;
       statusEl.textContent = '正在思考…';
       const pending = add('正在思考…', 'assistant pending');
@@ -2032,16 +2299,16 @@
         }
 
         setMood('speaking', 2600);
-        happyPose();
+        pose('happyPose');
         // 嘴型持续时长按回复长度估，最短 1.2s，最长 8s
-        speakMouth(Math.min(8000, Math.max(1200, data.reply.length * 90)));
+        pose('speakMouth', Math.min(8000, Math.max(1200, data.reply.length * 90)));
         add(data.reply, 'assistant');
-        // 如果这轮真的联网了，把"查了什么"标出来。
-        // 用户看到依据才敢相信内容，也才知道该不该让她查。
+        // 如果这轮真的联网了，把"查了什么"标出来，并且可展开看原始结果。
+        // 用户在质疑"你到底查到了什么"时，能点到最底层的数据，
+        // 而不是只能看到一个"查了 3 条结果"的结论。
         const used = (data.toolCalls || []).filter(t => t.ok);
         if (used.length) {
-          const queries = [...new Set(used.map(t => t.query).filter(Boolean))];
-          add(`联网查了：${queries.join('、') || '相关资料'}（${used.reduce((n, t) => n + (t.count || 0), 0)} 条结果）`, 'log');
+          addSearchNote(used);
         } else if ((data.toolCalls || []).length) {
           add('想联网查但没搜到，这次是按已有知识答的', 'log');
         }
@@ -2053,13 +2320,16 @@
         spinSpeed = 0;
         setBusy(false);
         setMood('annoyed', 2000);
-        shake();
+        pose('shake');
         add(`暂时无法连接后端：${error.message}`, 'assistant');
         statusEl.textContent = '后端连接失败';
       }
     });
 
     /* 调试/自动化测试钩子(不影响正常功能) */
+    // 标记模块已经执行到尾部。测试不能靠固定 sleep 判断页面就绪 ——
+    // three.js 是从外网拉的，慢的时候按钮事件还没绑上。
+    window.__assistantBooted = true;
     window.__assistantDebug = {
       clips: () => Object.keys(clips),
       playing: () => (currentAction ? currentAction.getClip().name : null),
@@ -2077,7 +2347,7 @@
       },
       setExpression: (name, v) => setExpression(name, v),
       smile: () => smile(), sit: () => toggleSit(),
-      speakMouth: (ms) => speakMouth(ms),
+      speakMouth: (ms) => pose('speakMouth', ms),
       handAt: (x, y) => handAt(x, y), handScreen: () => handScreen(),
       pickModel: (x, y) => pickModel(x, y),
       viewportRect: () => { const r = viewport.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; },

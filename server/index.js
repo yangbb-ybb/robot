@@ -287,10 +287,20 @@ async function callModel(cfg, messages, opts = {}) {
           resultText = formatSearchForModel(found);
           toolLog.push({
             name, query: found.query, ok: true,
+            provider: found.provider,
             count: found.results.length,
             latency: found.latency,
             urls: found.results.map(r => r.url).filter(Boolean),
-            titles: found.results.map(r => r.title).filter(Boolean)
+            titles: found.results.map(r => r.title).filter(Boolean),
+            // 完整结果（含正文摘要）也要留下 —— 只存标题的话，
+            // 用户根本没法判断"她到底读到了什么、为什么这么答"。
+            // 这是排查"回答和预期不一致"唯一有效的信息。
+            results: found.results.map(r => ({
+              title: r.title,
+              url: r.url,
+              content: String(r.content || '').slice(0, 1200)
+            })),
+            answer: found.answer || ''
           });
         } catch (error) {
           // 搜索失败不中断对话：把错误当成工具结果回给模型，
@@ -435,6 +445,48 @@ const server = http.createServer(async (req, res) => {
         latency: found.latency,
         count: found.results.length,
         sample: found.results.slice(0, 2)
+      });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+
+  // 搜索调试：直接返回搜索服务的**原始结果**，不经过模型。
+//
+// 这个接口存在的唯一理由就是你说的那句"感觉和你不一样" ——
+// 想知道差异到底来自"搜到的内容不同"还是"模型读懂了但表达不同"，
+// 就必须能看到未经模型处理的原始数据。
+// 走模型前的最后一站，就是这里。
+if (req.method === 'POST' && pathname === '/api/search/debug') {
+    try {
+      const input = await readBody(req);
+      const saved = readConfig();
+      const probe = { ...saved };
+      if (input.search && typeof input.search === 'object') {
+        const cur = { ...DEFAULT_CONFIG.search, ...(saved.search || {}) };
+        if (typeof input.search.enabled === 'boolean') cur.enabled = input.search.enabled;
+        if (typeof input.search.provider === 'string' && PROVIDERS[input.search.provider]) cur.provider = input.search.provider;
+        if (typeof input.search.baseUrl === 'string') cur.baseUrl = input.search.baseUrl.trim();
+        if (input.search.apiKey && String(input.search.apiKey).trim()) cur.apiKey = String(input.search.apiKey).trim();
+        probe.search = cur;
+      }
+      if (!probe.search.enabled && input.search && input.search.enabled !== true) {
+        throw new Error('联网搜索还没启用');
+      }
+      const query = String(input.query || '').trim();
+      if (!query) throw new Error('请填写搜索关键词');
+
+      const found = await webSearch(probe, query);
+      return sendJson(res, 200, {
+        ok: true,
+        query: found.query,
+        provider: found.provider,
+        latency: found.latency,
+        answer: found.answer || '',
+        results: found.results,
+        // 顺便把"喂给模型的那段文本"也回出来。
+        // 这样能一眼看出：是原始结果就没有信息，还是格式化时丢了东西。
+        modelInput: formatSearchForModel(found)
       });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });

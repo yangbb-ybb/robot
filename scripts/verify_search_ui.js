@@ -53,12 +53,39 @@ app.whenReady().then(async () => {
   };
 
   await postCfg({ baseUrl: MOCK, model: 'mock-model', apiKey: 'sk-x', search: { enabled: false, provider: 'mock' } });
+  win.webContents.on('console-message', (_e, level, message) => {
+    if (level >= 2) console.log('    [page]', message.slice(0, 220));
+  });
   await win.loadURL(BASE + '/');
-  await sleep(2400);
+  // 设置按钮的点击处理在 type=module 里，而模块要从 unpkg 拉 three.js。
+  // 固定 sleep 会在模块还没执行时就开始点按钮，于是设置页永远打不开。
+  let booted = false;
+  for (let i = 0; i < 40; i++) {
+    booted = await js(`typeof window.__assistantBooted === 'boolean' ? window.__assistantBooted : false`);
+    if (booted) break;
+    await sleep(250);
+  }
+  check('页面脚本已启动', booted === true);
 
   console.log('\n=== 1. 设置页里能看到联网搜索卡片 ===');
+  // 不能直接点 #openSettings：1060 宽的测试窗口会被当成悬浮模式，
+  // body.compact 下设置页被 CSS 强制隐藏，click 等于点了个看不见的按钮。
+  // 先还原成完整窗口，再点真正的设置按钮。
+  await js(`(() => {
+    document.body.classList.remove('compact');
+    document.documentElement.classList.remove('compact-boot');
+    const btn = document.querySelector('#mode');
+    if (btn && btn.getAttribute('aria-pressed') === 'true') btn.click();
+  })()`);
+  await sleep(400);
   await js(`document.querySelector('#openSettings').click()`);
   await sleep(800);
+  const pageOpen = await js(`(() => {
+    const p = document.querySelector('#settingsPage');
+    const r = p.getBoundingClientRect();
+    return { open: p.classList.contains('open'), h: r.height, compact: document.body.classList.contains('compact') };
+  })()`);
+  check('设置页真的打开了', pageOpen.open === true && pageOpen.h > 100, `h=${pageOpen.h} compact=${pageOpen.compact}`);
   const card = await js(`(() => {
     const t = [...document.querySelectorAll('.card-title')].find(e => /联网搜索/.test(e.textContent));
     const f = document.querySelector('#searchFields');
@@ -126,17 +153,30 @@ app.whenReady().then(async () => {
 
   console.log('\n=== 6. 保存后卡片状态更新 ===');
   await js(`document.querySelector('#saveConfig').click()`);
-  await sleep(1400);
-  const saved = await js(`document.querySelector('#settingsNote').textContent`);
+  // 保存成功后 fillForm 会异步回读配置。固定 sleep 会在回填完成前
+  // 就把设置页关掉，下一次打开时开关还是关的，聊天自然不会联网。
+  let saved = '';
+  for (let i = 0; i < 20; i++) {
+    saved = await js(`document.querySelector('#settingsNote').textContent`);
+    if (/搜索/.test(saved)) break;
+    await sleep(200);
+  }
   check('保存提示提到搜索就绪', /搜索/.test(saved), saved);
+  const ready = await js(`document.querySelector('#cfgSearchEnabled').checked`);
+  check('回填后搜索开关仍是打开的', ready === true);
 
   console.log('\n=== 7. 聊天触发联网，显示来源 ===');
+  const readyNow = await (await fetch(BASE + '/api/health')).json();
   await js(`document.querySelector('#settingsPage').classList.remove('open')`);
   await sleep(300);
-  await js(`(() => {
+  const submitted = await js(`(() => {
     const i = document.querySelector('#input');
     i.value = '你觉得黄金接下来走势怎么样';
-    document.querySelector('#composer').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    const form = document.querySelector('#composer');
+    try {
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      return { ok: true, busy: false };
+    } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
   })()`);
   // 等"正在上网查资料"这个中间态
   await sleep(900);
@@ -154,6 +194,62 @@ app.whenReady().then(async () => {
     (done.msgs.find(m => /联网查了/.test(m.text)) || {}).text);
   check('回复内容正常', done.msgs.some(m => m.cls.includes('assistant') && /最终答案/.test(m.text)));
   await shot('06-answer-with-source');
+
+  console.log('\n=== 7b. 点开来源，能看到原始标题、正文和链接 ===');
+  const expanded = await js(`(() => {
+    const note = document.querySelector('.search-note');
+    const btn = note && note.querySelector('.sn-toggle');
+    if (btn) btn.click();
+    const body = note && note.querySelector('.sn-body');
+    const r = body ? body.getBoundingClientRect() : { height: 0 };
+    const item = note && note.querySelector('.sn-item');
+    return {
+      open: !!(note && note.classList.contains('open')),
+      bodyVisible: r.height > 0,
+      title: item ? (item.querySelector('.sn-title') || {}).textContent || '' : '',
+      text: item ? (item.querySelector('.sn-text') || {}).textContent || '' : '',
+      url: item ? (item.querySelector('.sn-url') || {}).textContent || '' : ''
+    };
+  })()`);
+  check('来源已展开', expanded.open === true && expanded.bodyVisible === true);
+  check('能看到结果标题', expanded.title.length > 0, expanded.title.slice(0, 30));
+  check('能看到结果正文', expanded.text.length > 0, expanded.text.slice(0, 40));
+  check('能看到结果链接', /^https?:/.test(expanded.url), expanded.url.slice(0, 40));
+  await shot('06b-raw-results');
+
+  console.log('\n=== 7c. 设置页调试框能直接看后端原始结果 ===');
+  await js(`document.querySelector('#openSettings').click()`);
+  await sleep(600);
+  await js(`(() => {
+    const c = document.querySelector('#cfgSearchEnabled');
+    if (!c.checked) { c.checked = true; c.dispatchEvent(new Event('change')); }
+    const s = document.querySelector('#cfgSearchProvider');
+    s.value = 'mock';
+    s.dispatchEvent(new Event('change'));
+    document.querySelector('#debugQuery').value = '黄金 价格';
+  })()`);
+  await sleep(200);
+  await js(`document.querySelector('#debugSearch').click()`);
+  await sleep(1200);
+  const dbg = await js(`(() => {
+    const out = document.querySelector('#debugOut');
+    const r = out.getBoundingClientRect();
+    const item = out.querySelector('.sn-item');
+    return {
+      state: document.querySelector('#debugState').textContent,
+      visible: r.height > 0,
+      title: item ? (item.querySelector('.sn-title') || {}).textContent || '' : '',
+      text: item ? (item.querySelector('.sn-text') || {}).textContent || '' : '',
+      hasModelInput: !!out.querySelector('details')
+    };
+  })()`);
+  check('调试状态显示成功', /mock/.test(dbg.state) && /条/.test(dbg.state), dbg.state);
+  check('调试结果区真的可见', dbg.visible === true);
+  check('调试结果有标题和正文', dbg.title.length > 0 && dbg.text.length > 0, dbg.title.slice(0, 24));
+  check('可以展开喂给模型的原文', dbg.hasModelInput === true);
+  await shot('07-debug-raw');
+  await js(`document.querySelector('#settingsPage').classList.remove('open')`);
+  await sleep(200);
 
   console.log('\n=== 8. 非实时问题不触发搜索 ===');
   await js(`(() => {

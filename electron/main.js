@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const http = require('http');
@@ -447,6 +447,22 @@ ipcMain.handle('window:set-always-on-top', (_event, value) => {
 });
 ipcMain.handle('window:get-mode', () => compactMode);
 ipcMain.handle('window:set-mode', (_event, value) => setCompactMode(value));
+
+// 打开外部链接。只放行 http/https —— 否则页面里任意一段 XSS 就能通过
+// file:// 或自定义协议拉起本机程序，这是实打实的提权路径。
+ipcMain.handle('shell:open-external', async (_event, url) => {
+  try {
+    const parsed = new URL(String(url));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      console.warn('[shell] 拒绝打开非 http(s) 链接:', url);
+      return false;
+    }
+    await shell.openExternal(parsed.href);
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 app.whenReady().then(async () => {
   loadSettings();

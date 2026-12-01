@@ -95,6 +95,19 @@ try {
   check('工具调用成功', chat1.body?.toolCalls?.[0]?.ok === true);
   check('搜到 2 条结果', chat1.body?.toolCalls?.[0]?.count === 2);
   check('回复里带上了搜索结果', /最终答案/.test(chat1.body?.reply || ''), (chat1.body?.reply || '').slice(0, 50));
+  const tc = chat1.body?.toolCalls?.[0] || {};
+  check('原始结果带标题', typeof tc.results?.[0]?.title === 'string' && tc.results[0].title.length > 0, tc.results?.[0]?.title);
+  check('原始结果带链接', /^https?:/.test(tc.results?.[0]?.url || ''), tc.results?.[0]?.url);
+  check('原始结果带正文', typeof tc.results?.[0]?.content === 'string' && tc.results[0].content.length > 0,
+    (tc.results?.[0]?.content || '').slice(0, 40));
+
+  console.log('\n=== 5b. 调试接口直接返回原始结果（不经过模型）===');
+  const dbg = await post('/api/search/debug', { query: '黄金 价格', search: { enabled: true, provider: 'mock' } });
+  check('调试搜索成功', dbg.body?.ok === true, `${dbg.body?.provider} ${dbg.body?.latency}ms`);
+  check('调试结果含正文', typeof dbg.body?.results?.[0]?.content === 'string' && dbg.body.results[0].content.length > 0);
+  check('带回喂给模型的原文', /联网搜索结果/.test(dbg.body?.modelInput || ''));
+  const dbgEmpty = await post('/api/search/debug', { query: '   ' });
+  check('空关键词被拒绝', dbgEmpty.status === 400);
 
   const rounds = fs.readFileSync(TOOL_LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   console.log('    模型往返轮次:', rounds.map(r => `round${r.round}/tools:${r.hasTools}`).join(' → '));
