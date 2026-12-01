@@ -89,6 +89,18 @@
     .chat-head h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: .01em; }
     .chat-head p { margin: 0; color: #8b95a3; font-size: 12.5px; line-height: 1.5; }
 
+    /* 当前模型名徽标。
+       放在 head-actions 最左侧，比齿轮更靠前 —— 它是"信息"不是"操作"，
+       但点一下也能进设置。文字过长时省略号截断，最多 15 字符宽度，
+       避免 deepseek-reasoner 这种长名字把按钮挤到换行。 */
+    .model-badge { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: 150px; border: 1px solid rgba(255, 255, 255, .08); border-radius: 999px; background: rgba(255, 255, 255, .03); color: #8b95a3; font-size: 11.5px; line-height: 1; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
+    .model-badge[hidden] { display: none; }
+    .model-badge .mb-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: currentColor; opacity: .5; }
+    .model-badge .mb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-badge:hover { color: #dfe5ec; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .16); }
+    .model-badge.live { color: #7ec8a2; }
+    .model-badge.live .mb-dot { opacity: 1; box-shadow: 0 0 6px rgba(126, 200, 162, .75); }
+
     /* 图标按钮：width 由内容决定但文字不随状态变，圆点始终占位，
        所以切换"开/关"时按钮宽度不会跳动（原来 +12px 的抖动很难看）。 */
     .head-actions { display: flex; gap: 6px; flex: 0 0 auto; }
@@ -254,6 +266,13 @@
           <p>把想法告诉我，我会先记录并准备拆解。</p>
         </div>
         <div class="head-actions">
+          <!-- 当前模型名。人设里刻意不写模型名（保持人设纯净、可手改），
+               但用户有权随时知道自己在跟什么模型说话 —— 所以把事实放在
+               界面上，而不是塞进人设。点一下直接进设置页换模型。 -->
+          <button id="modelBadge" class="model-badge" type="button" title="当前接入的模型 · 点击修改" hidden>
+            <span class="mb-dot" aria-hidden="true"></span>
+            <span class="mb-name" id="modelBadgeName"></span>
+          </button>
           <button id="mode" class="icon-btn" type="button" aria-pressed="false" title="切换到桌面角落的悬浮机器人模式">
             <!-- 画中画图标：语义直接对应"缩小成角落悬浮窗" -->
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1474,6 +1493,23 @@
       ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', noKey: true }
     };
 
+    const modelBadge = document.querySelector('#modelBadge');
+    const modelBadgeName = document.querySelector('#modelBadgeName');
+
+    // 把当前模型名显示在聊天头。人设里不写模型名，但界面上必须有 ——
+    // 用户被问"你是什么模型"时，一眼就能在界面上看到答案。
+    const updateModelBadge = (config) => {
+      const name = (config && config.model || '').trim();
+      const live = Boolean(config && config.hasApiKey && config.baseUrl && name);
+      if (!name) { modelBadge.hidden = true; return; }
+      modelBadge.hidden = false;
+      modelBadgeName.textContent = name;
+      modelBadge.classList.toggle('live', live);
+      modelBadge.title = live
+        ? `当前接入：${name} · 点击修改`
+        : `${name}（尚未填 Key，不可用） · 点击完成配置`;
+    };
+
     const setNote = (text, kind) => {
       settingsNote.textContent = text;
       settingsNote.className = 'foot-note' + (kind ? ' ' + kind : '');
@@ -1537,6 +1573,7 @@
         keyHint.className = 'hint';
       }
       markPreset(config.baseUrl || '');
+      updateModelBadge(config);
     };
 
     const loadConfig = async () => {
@@ -1580,6 +1617,7 @@
     };
 
     document.querySelector('#openSettings').addEventListener('click', openSettings);
+    modelBadge.addEventListener('click', openSettings);
     document.querySelector('#closeSettings').addEventListener('click', closeSettings);
     // Esc 关闭。让这个页面像"抽屉"而不是"另一个世界"。
     document.addEventListener('keydown', (event) => {
@@ -1702,6 +1740,11 @@
         statusEl.textContent = data.aiConfigured
           ? '模型已接入 · 语音功能待接入'
           : '模型未配置 · 点右上角齿轮开始';
+        // health 里带上 model，徽标就不用等用户点开设置页才显示。
+        // 没配置时只显示模型名（灰色），配置完整时才变绿。
+        if (data.model) {
+          updateModelBadge({ model: data.model, hasApiKey: Boolean(data.aiConfigured), baseUrl: data.aiConfigured ? 'x' : '' });
+        }
       } catch {
         statusEl.textContent = '后端未连接';
       }
