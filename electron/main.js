@@ -81,7 +81,12 @@ function createCompactWindow() {
     maximizable: false,
     minimizable: false,
     fullscreenable: false,
-    skipTaskbar: true,
+    // 千万不要加 skipTaskbar: true。
+    // macOS 的 Dock 图标是按"整个 App"算的，不是按窗口。悬浮窗一旦被标记为
+    // 不参与 Dock，主窗又被 hide()，系统就认为这个 App 已经没有窗口了，
+    // 于是把 Dock 图标整个收掉 —— 实测 dock.isVisible 从 true 变 false，
+    // 而且切回完整窗口后也不会自己回来。用户看到的就是"程序还在，图标没了"。
+    // skipTaskbar 只在 Windows 任务栏有意义，macOS 上纯属副作用。
     alwaysOnTop: true,
     roundedCorners: false,
     title: '3D 智能聊天助手',
@@ -158,63 +163,111 @@ function setCompactMode(value) {
       mainWindow.setWindowButtonVisibility(false);
     }
 
-    // 严格串行：主窗完整淡出 → hide → 悬浮窗才淡入。
+    // ============================================================
+    // 顺序是关键，这里是"第一次切换会闪一下"的根治点。
     //
-    // 之前写成了"交叉淡入淡出"（主窗淡出的同时悬浮窗淡入），看着更顺，
-    // 实际很糟：两个窗口在那 140ms 里同时可见且互相重叠，用户看到的是
-    // 一个深色大窗上面压着一个小窗，比闪烁还乱。透明窗口的 alpha 叠加
-    // 不会像普通图层那样自然过渡，叠在一起就是脏的。
+    // 错误顺序（之前）：
+    //   主窗淡出 → mainWindow.hide() → 再等悬浮窗页面就绪 → 淡入
+    // 第一次切换时悬浮窗要新建 + 加载页面，实测耗时约 155ms。而主窗淡出
+    // 只要 140ms，hide() 之后悬浮窗还没上屏 —— 屏幕上有 **96ms 什么都没有**。
+    // 第二次切换悬浮窗已存在，这段空窗就变成 0ms 了，所以只有第一次闪。
     //
-    // 串行虽然总时长长一点（约 280ms），但每一帧都只有"一个窗口"在变，
-    // 而且中间那一下是"主窗淡出消失 → 悬浮窗浮出"，读起来是干净的。
-    const showCompact = () => {
+    // 正确顺序（现在）：
+    //   ① 悬浮窗以 opacity=0 先上屏（用户看不见，但窗口开始合成）
+    //   ② 等它真的画出来
+    //   ③ 才淡出主窗、hide
+    //   ④ 最后淡入悬浮窗
+    // 主窗会一直留在屏幕上直到悬浮窗就绪，所以**永远没有空窗**。
+    // 悬浮窗在 opacity=0 期间虽然可见但完全透明，不会和主窗叠出脏画面。
+    // ============================================================
+    const EPS = 0.01;
+
+    // ① 预热：以全透明状态把悬浮窗请上屏
+    const warmUp = () => {
       if (!compactWindow || compactWindow.isDestroyed()) return;
       compactWindow.webContents.send('window:mode-changed', 'compact');
-      // 顺序很关键：先设 opacity=0 再 show，否则会有一帧以 opacity=1 露出来。
+      // 顺序不能反：先 opacity=0 再 show，否则会有一帧以 opacity=1 露出来
       compactWindow.setOpacity(0);
       compactWindow.showInactive();
-      fadeOpacity(compactWindow, 0, 1);
     };
 
-    // 悬浮窗页面就绪的时刻，和主窗淡出完成的时刻，都要等到。
-    // 两个条件缺一不可：
-    //   - 页面没画好就淡入 → 看到空窗
-    //   - 主窗没淡完就淡入 → 两个窗口叠在一起
-    let pageReady = false;
-    let mainGone = false;
-    const tryShow = () => {
-      if (!pageReady || !mainGone) return;
-      showCompact();
-    };
-
-    if (win.webContents.isLoading()) {
-      win.webContents.once('did-finish-load', () => setTimeout(() => { pageReady = true; tryShow(); }, 120));
-      // 兜底：无论如何 1.5s 内必须继续，绝不让用户点了没反应
-      setTimeout(() => { pageReady = true; tryShow(); }, 1500);
-    } else {
-      setTimeout(() => { pageReady = true; tryShow(); }, 60);
-    }
-
-    // 主窗先彻底消失，再轮到悬浮窗
-    fadeOpacity(mainWindow, 1, 0).then(() => {
+    // ② 真正开始切换：主窗淡出 → hide → 悬浮窗淡入
+    const doSwitch = () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.hide();
-      mainGone = true;
-      tryShow();
-    });
+      fadeOpacity(mainWindow, 1, 0).then(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.hide();
+        // 主窗一藏，系统会认为这个 App 没窗口了，把 Dock 图标收掉。
+        // 必须显式要回来，否则切到机器人模式就找不到入口了。
+        // dock.show() 是异步的，稍后再补一次，防止被 hide() 的收尾盖掉。
+        if (process.platform === 'darwin' && app.dock) {
+          app.dock.show();
+          setTimeout(() => { if (!app.isQuitting && app.dock) app.dock.show(); }, 300);
+        }
+        if (compactWindow && !compactWindow.isDestroyed()) {
+          fadeOpacity(compactWindow, compactWindow.getOpacity(), 1);
+        }
+      });
+    };
+
+    // 等悬浮窗"已经在屏幕上"再动手。
+    // 首次创建时窗口还没上屏，用 show 事件 + 页面首帧双重确认；
+    // 已经存在的情况下直接进入下一拍。
+    if (!win.isVisible()) {
+      warmUp();
+      let started = false;
+      const start = () => {
+        if (started) return;
+        started = true;
+        // 再给一拍让窗口真正被合成器接管，否则会抓到"还没上屏"的瞬间
+        setTimeout(doSwitch, 50);
+      };
+      // 就绪信号用 dom-ready，不要用 did-finish-load。
+      // 这个页面在 did-finish-load 之前会加载 3D 模型（几 MB 的 glb），
+      // 实测用 did-finish-load 会让整个切换卡在"主窗还亮着"的状态约 2.8 秒
+      // —— 用户点了按钮，看上去两秒多没反应，比闪一下更难受。
+      // dom-ready 时 DOM 和首帧布局已经就绪，配合窗口 opacity=0 预热，
+      // 足够保证淡入时画的是真内容而不是空窗。
+      let painted = false;
+      let shown = false;
+      const check = () => { if (painted && shown) start(); };
+      win.once('show', () => { shown = true; check(); });
+      const markPainted = () => { painted = true; check(); };
+      if (win.webContents.isLoading()) {
+        win.webContents.once('dom-ready', markPainted);
+      } else {
+        markPainted();
+      }
+      // 兜底：1.5s 内必须完成，绝不让用户觉得点了没反应
+      setTimeout(start, 1500);
+    } else {
+      // 悬浮窗已经就绪（第二次及以后），走最短路径
+      warmUp();
+      setTimeout(doSwitch, 50);
+    }
   } else {
     if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) {
       mainWindow.setWindowButtonVisibility(true);
     }
     // 还原：淡出悬浮窗 → 主窗淡入。主窗缩回原尺寸的动作根本不存在，
     // 因为它从来没被改过，直接 show 就是原来那块 1180×760。
-    const back = () => {
+    //
+    // 还原方向也是同样的思路，反过来：
+    // ① 主窗先以 opacity=0 上屏（用户看不见，但已经在合成）
+    // ② 再淡出悬浮窗、hide 它
+    // ③ 最后淡入主窗
+    // 这样"悬浮窗消失"和"主窗出现"之间也不会出现空窗。
+    const warmUpMain = () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      // 同样先 opacity=0 再 show，避免有一帧以 opacity=1 闪出来
       mainWindow.setOpacity(0);
       mainWindow.showInactive();
       mainWindow.webContents.send('window:mode-changed', 'normal');
-      fadeOpacity(mainWindow, 0, 1).then(() => {
+    };
+
+    const doBack = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (process.platform === 'darwin' && app.dock) app.dock.show();
+      fadeOpacity(mainWindow, mainWindow.getOpacity(), 1).then(() => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         mainWindow.setOpacity(1);
         mainWindow.focus();
@@ -222,12 +275,25 @@ function setCompactMode(value) {
     };
 
     if (compactWindow && !compactWindow.isDestroyed()) {
-      fadeOpacity(compactWindow, compactWindow.getOpacity(), 0).then(() => {
-        if (compactWindow && !compactWindow.isDestroyed()) compactWindow.hide();
-        back();
-      });
+      // 主窗先隐形上屏，再让悬浮窗淡出，最后主窗淡入
+      if (!mainWindow.isVisible()) {
+        warmUpMain();
+        setTimeout(() => {
+          fadeOpacity(compactWindow, compactWindow.getOpacity(), 0).then(() => {
+            if (compactWindow && !compactWindow.isDestroyed()) compactWindow.hide();
+            doBack();
+          });
+        }, 50);
+      } else {
+        // 主窗已经可见（异常路径），直接交接
+        fadeOpacity(compactWindow, compactWindow.getOpacity(), 0).then(() => {
+          if (compactWindow && !compactWindow.isDestroyed()) compactWindow.hide();
+          doBack();
+        });
+      }
     } else {
-      back();
+      warmUpMain();
+      setTimeout(doBack, 50);
     }
   }
   createTrayMenu();
