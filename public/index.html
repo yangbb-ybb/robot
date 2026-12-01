@@ -329,22 +329,42 @@
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    // 这个模型全部 17 个材质都是 KHR_materials_unlit（VRoid 的动漫平涂）。
-    // unlit 材质不参与光照计算，ACESFilmic 只会把颜色整体压暗、冲淡饱和度，
-    // 让皮肤发灰。改用 NoToneMapping 保持原色，曝光交给灯光强度控制。
-    renderer.toneMapping = THREE.NoToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    // 这个模型的材质实测是 MeshPhysicalMaterial（PBR 受光材质），
+    // 不是之前注释里以为的 KHR_materials_unlit。这点很关键：
+    // unlit 不吃光照，PBR 完全依赖光照。所以亮度问题必须靠灯光解决。
+    //
+    // 用 ACESFilmic 做色调映射，动态范围更自然，高光不会生硬截断。
+    // 曝光 0.95 略微压暗：PBR + ACES 在 1.0 附近最容易显得"白到没细节"，
+    // 往回收一点能让布料褶皱和皮肤层次重新出来。
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.95;
     viewport.appendChild(renderer.domElement);
 
-    // unlit 材质不吃光照，但保留灯光是为了下面可能接入的 PBR 元素
-    // （地面阴影、未来替换的模型）。强度压低，避免切回受光模型时过曝。
-    scene.add(new THREE.HemisphereLight(0xdfe8f2, 0x2a2f38, 0.7));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    // 光照（PBR 材质的亮度全靠这里）
+    //
+    // 调过两轮，记下结论免得反复：
+    //   v1  Hemi 0.7  / Key 0.9  / Fill 0.35 → 太暗，白衣服变深灰
+    //   v2  Hemi 2.2  / Key 2.6  / Fill 2.0  → 太亮，白衣服糊成一片白
+    //   v3（当前）统一往回收，整体压到 60% 左右，保留方向感的但不刺眼
+    //
+    // 柔和的要点不是单纯降亮度，而是"主光别太猛 + 补光跟上"：
+    // 主光一强，衣服正面就死白；补光一弱，侧面又掉进暗部。
+    // 现在两者比值从 1.3:1 缩到 1.25:1，过渡更平缓。
+    scene.add(new THREE.HemisphereLight(0xeef4fb, 0x5a6472, 1.35));
+
+    const keyLight = new THREE.DirectionalLight(0xfff6ee, 1.55);
     keyLight.position.set(1.6, 2.4, 2.2);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0xaec3d8, 0.35);
-    fillLight.position.set(-1.8, 1.2, 1.4);
+
+    const fillLight = new THREE.DirectionalLight(0xdce8f5, 1.24);
+    fillLight.position.set(-1.8, 1.2, 1.8);
     scene.add(fillLight);
+
+    // 轮廓光：从后上方勾边，避免角色在深色背景上"糊"成一片。
+    // 强度压得比较含蓄，它是勾边用的，加多了会让头发边缘发白。
+    const rimLight = new THREE.DirectionalLight(0xe8f0ff, 0.72);
+    rimLight.position.set(-0.8, 2.0, -2.4);
+    scene.add(rimLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0.80, 0);
@@ -543,6 +563,26 @@
       model.traverse((o) => {
         if (o.isMesh || o.isSkinnedMesh) {
           skeletonMeshes.push(o);
+          // 贴图颜色空间修正（发灰/偏暗的真正原因之一）。
+          //
+          // three.js r152+ 默认 outputColorSpace 是 sRGB，但贴图的默认
+          // colorSpace 是 NoColorSpace —— 也就是"当成线性数据用"。
+          // 于是贴图里 sRGB 编码的颜色被当成线性值，再被 sRGB 输出编码一次，
+          // 结果整体被压暗、饱和度掉光，表现为皮肤发灰、白衣服变脏灰。
+          // glb 里的贴图本来就是 sRGB 编码的，必须显式标出来。
+          const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+          for (const m of mats) {
+            for (const key of ['map', 'emissiveMap', 'specularMap', 'normalMap', 'alphaMap']) {
+              const tex = m[key];
+              if (tex && tex.isTexture && key !== 'normalMap' && key !== 'alphaMap') {
+                tex.colorSpace = THREE.SRGBColorSpace;
+                tex.needsUpdate = true;
+              }
+            }
+            // unlit 材质在 three 里是 MeshBasicMaterial；这个模型是 MeshPhysicalMaterial，
+          // 不需要额外乘色，亮度靠上面的灯光解决。
+            m.needsUpdate = true;
+          }
           // 表情通道：Blender 导出时已把 target_0..55 改名为 VRM 预设名
           // （Joy/Fun/Angry/Sorrow/Surprised/Blink/A/I/U/E/O…）。
           if (o.morphTargetDictionary && o.morphTargetInfluences) {
