@@ -1,3 +1,7 @@
 node_modules/
-server/data/records.jsonl
 .DS_Store
+
+# server/data 下是运行时数据，一律不入库。
+# config.json 尤其重要：里面存的是**明文 API Key**，
+# 只忽略 records.jsonl 而漏掉它，一次 git add . 就会把 Key 提交上去。
+server/data/

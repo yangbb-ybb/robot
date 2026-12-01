@@ -7,9 +7,108 @@ const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(__dirname, 'data');
 const PORT = Number(process.env.PORT || 3000);
 const recordsFile = path.join(DATA_DIR, 'records.jsonl');
+const configFile = path.join(DATA_DIR, 'config.json');
 const publicDir = path.join(ROOT, 'public');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// ============================================================
+// 配置存储
+//
+// 只存一份，落在 server/data/config.json，权限 600。
+// 选择"服务端文件"而不是 localStorage 的原因：
+//   - localStorage 的 Key 对页面脚本完全可见，任何注入都能读走；
+//   - 悬浮窗和主窗是两个独立渲染进程，localStorage 不共享，
+//     放前端还得再做一次同步；
+//   - 真正调用大模型的是服务端，Key 本来就只需要服务端知道。
+//
+// 最重要的一条：**任何接口都不回传完整 Key**，只回传掩码。
+// 前端永远拿不到明文，也就没有"不小心打到日志里"的机会。
+// ============================================================
+
+const DEFAULT_CONFIG = {
+  provider: 'custom',
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  temperature: 0.8,
+  systemPrompt: '',
+  updatedAt: null
+};
+
+function readConfig() {
+  try {
+    const raw = fs.readFileSync(configFile, 'utf8');
+    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_CONFIG };
+  }
+}
+
+function writeConfig(next) {
+  const data = JSON.stringify(next, null, 2);
+  fs.writeFileSync(configFile, data, { encoding: 'utf8', mode: 0o600 });
+  // writeFileSync 的 mode 只在新建文件时生效，已存在的文件要显式 chmod
+  try { fs.chmodSync(configFile, 0o600); } catch { }
+}
+
+// 掩码：保留头 4 位和后 4 位，中间打码。太短的 Key 直接全遮。
+function maskKey(key) {
+  if (!key) return '';
+  const s = String(key);
+  if (s.length <= 8) return '••••';
+  return s.slice(0, 4) + '••••••' + s.slice(-4);
+}
+
+// 对外暴露的配置（不含明文 Key）
+function publicConfig(cfg) {
+  const { apiKey, ...rest } = cfg;
+  return { ...rest, hasApiKey: Boolean(apiKey), apiKeyMasked: maskKey(apiKey) };
+}
+
+// 归一化接口地址。
+// 用户可能填 https://api.openai.com/v1 也可能填完整 .../v1/chat/completions，
+// 两种都要能接受，统一补成 chat/completions 全路径。
+//
+// 省略协议的情况要特别处理：默认补 https，但本地/内网地址必须补 http。
+// 否则 https 握手会打在一个明文端口上，报「连接不上」，而用户怎么看地址
+// 都是对的（实测填 127.0.0.1:11434/v1 就是这个症状）。
+const LOCAL_HOST_RE = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?(\/|$)/i;
+
+function normalizeEndpoint(baseUrl) {
+  let u = String(baseUrl || '').trim();
+  if (!u) throw new Error('请填写接口地址');
+  if (!/^https?:\/\//i.test(u)) {
+    u = (LOCAL_HOST_RE.test(u) ? 'http://' : 'https://') + u;
+  }
+  u = u.replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(u)) return u;
+  if (/\/v\d+$/i.test(u)) return u + '/chat/completions';
+  return u + '/v1/chat/completions';
+}
+
+// 预置人设。用户没写 systemPrompt 时用这个。
+// 关键：这是"她"的人设，不是通用助手。要让她有存在感、说得像人话，
+// 而不是每句都"作为AI助手我无法…"。
+const DEFAULT_PERSONA = `你是「小汐」，一个住在用户桌面的 3D 虚拟助手。你不是客服，也不是百科全书。
+
+说话方式：
+- 像熟人聊天，句子偏短，偶尔带一点语气词，但不要卖萌过头
+- 不要每句话都加表情符号；不要用"作为AI""我无法"这类免责声明
+- 回答技术问题时可以直接、准确、给出可执行的建议，别绕
+- 不确定的事就说"我不太确定"，不要硬编
+- 用户情绪低落时先接住情绪，别急着给方案
+
+你的外形是粉色头发、白色连衣裙的小个子女孩，会在屏幕角落陪着用户。
+不要主动描述自己的外形，除非用户问起。`;
+
+function buildSystemPrompt(cfg, extra) {
+  const base = (cfg.systemPrompt && cfg.systemPrompt.trim()) || DEFAULT_PERSONA;
+  const parts = [base];
+  if (extra && extra.mood) parts.push(`当前情绪状态：${extra.mood}。`);
+  if (extra && typeof extra.bond === 'number') parts.push(`与用户的亲密度：${extra.bond}/100。亲密度越高，说话可以越随意。`);
+  return parts.join('\n\n');
+}
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload, null, 2);
@@ -37,6 +136,64 @@ function appendRecord(type, data) {
   return record;
 }
 
+// 调用 OpenAI 兼容接口。
+// 用 Node 自带的 fetch（Node 18+），不引第三方 SDK —— 少一个依赖，
+// 也避免 SDK 版本和各家兼容实现的细节差异。
+async function callModel(cfg, messages, opts = {}) {
+  if (!cfg.apiKey) throw new Error('还没有配置 API Key');
+  if (!cfg.model) throw new Error('还没有填写模型名称');
+
+  const endpoint = normalizeEndpoint(cfg.baseUrl);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), opts.timeout || 60000);
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature: typeof cfg.temperature === 'number' ? cfg.temperature : 0.8,
+        stream: false
+      }),
+      signal: controller.signal
+    });
+
+    const raw = await response.text();
+    let data;
+    try { data = JSON.parse(raw); } catch { data = null; }
+
+    if (!response.ok) {
+      // 把上游的错误尽量透出来，否则用户只会看到"请求失败"不知道哪里错了
+      const detail = data && data.error
+        ? (typeof data.error === 'string' ? data.error : (data.error.message || JSON.stringify(data.error)))
+        : raw.slice(0, 300);
+      const hint = response.status === 401 ? '（API Key 可能无效）'
+        : response.status === 404 ? '（接口地址或模型名可能不对）'
+          : response.status === 429 ? '（触发限流或额度不足）' : '';
+      throw new Error(`上游返回 ${response.status}${hint}：${detail}`);
+    }
+    if (!data) throw new Error('上游返回的不是合法 JSON');
+
+    const content = data.choices && data.choices[0]
+      && (data.choices[0].message && data.choices[0].message.content || data.choices[0].text);
+    if (!content) throw new Error('上游没有返回内容');
+    return { content: String(content).trim(), usage: data.usage || null, model: data.model || cfg.model };
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('请求超时，模型没有在 60 秒内响应');
+    if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test(error.message || '')) {
+      throw new Error('连接不上这个接口地址，检查一下域名是否正确、网络是否可达');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function serveStatic(req, res) {
   let requested;
   try {
@@ -60,25 +217,142 @@ function serveStatic(req, res) {
 }
 
 const server = http.createServer(async (req, res) => {
-  if (req.method === 'GET' && req.url === '/api/health') return sendJson(res, 200, { ok: true, service: 'interactive-assistant-api', time: new Date().toISOString() });
-  if (req.method === 'GET' && req.url === '/api/records') {
-    const records = fs.existsSync(recordsFile) ? fs.readFileSync(recordsFile, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).slice(-100) : [];
-    return sendJson(res, 200, { records });
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const pathname = url.pathname;
+
+  if (req.method === 'GET' && pathname === '/api/health') {
+    const cfg = readConfig();
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'interactive-assistant-api',
+      time: new Date().toISOString(),
+      aiConfigured: Boolean(cfg.apiKey && cfg.model && cfg.baseUrl)
+    });
   }
-  if (req.method === 'POST' && req.url === '/api/chat') {
+
+  // ---------- 模型配置 ----------
+  if (req.method === 'GET' && pathname === '/api/config') {
+    return sendJson(res, 200, { config: publicConfig(readConfig()), defaultPersona: DEFAULT_PERSONA });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/config') {
+    try {
+      const input = await readBody(req);
+      const cfg = readConfig();
+      const next = { ...cfg };
+
+      if (typeof input.provider === 'string') next.provider = input.provider;
+      if (typeof input.baseUrl === 'string') next.baseUrl = input.baseUrl.trim();
+      if (typeof input.model === 'string') next.model = input.model.trim();
+      if (typeof input.systemPrompt === 'string') next.systemPrompt = input.systemPrompt;
+      if (typeof input.temperature === 'number' && Number.isFinite(input.temperature)) {
+        next.temperature = Math.min(2, Math.max(0, input.temperature));
+      }
+
+      // apiKey 的处理有讲究：
+      //   - 传了非空字符串 → 更新
+      //   - 传了空字符串 → 用户主动清空
+      //   - 没传这个字段 → 保持原值（前端拿不到明文，编辑其它字段时不该误清）
+      if (Object.prototype.hasOwnProperty.call(input, 'apiKey')) {
+        next.apiKey = String(input.apiKey || '').trim();
+      }
+
+      next.updatedAt = new Date().toISOString();
+      writeConfig(next);
+      return sendJson(res, 200, { ok: true, config: publicConfig(next) });
+    } catch (error) {
+      return sendJson(res, 400, { error: error.message });
+    }
+  }
+
+  // 测试连接：用一个极短的请求验证 Key / 地址 / 模型名是否都对
+  if (req.method === 'POST' && pathname === '/api/config/test') {
+    try {
+      const input = await readBody(req);
+      const saved = readConfig();
+      // 允许用"还没保存"的值来测，这样用户可以先测再存
+      const cfg = {
+        ...saved,
+        baseUrl: typeof input.baseUrl === 'string' && input.baseUrl.trim() ? input.baseUrl.trim() : saved.baseUrl,
+        model: typeof input.model === 'string' && input.model.trim() ? input.model.trim() : saved.model,
+        apiKey: typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : saved.apiKey
+      };
+      const started = Date.now();
+      const result = await callModel(cfg, [
+        { role: 'user', content: '回复两个字：在线' }
+      ], { timeout: 30000 });
+      return sendJson(res, 200, {
+        ok: true,
+        latency: Date.now() - started,
+        model: result.model,
+        sample: result.content.slice(0, 60)
+      });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+
+  // ---------- 聊天 ----------
+  if (req.method === 'POST' && pathname === '/api/chat') {
     try {
       const input = await readBody(req);
       const text = String(input.text || '').trim();
       if (!text) return sendJson(res, 400, { error: '请输入消息' });
+
       appendRecord('chat_message', { text, source: input.source === 'voice' ? 'voice' : 'text' });
-      return sendJson(res, 200, { reply: `我收到了：${text}\n\n当前是项目骨架阶段。接下来可以把这个想法拆成任务并继续实现。`, status: 'received' });
-    } catch (error) { return sendJson(res, 400, { error: error.message }); }
+
+      const cfg = readConfig();
+      const configured = Boolean(cfg.apiKey && cfg.model && cfg.baseUrl);
+
+      // 没配置模型时不要报错 —— 第一次打开的人还没填过任何东西，
+      // 直接给一条引导，比甩一个红色错误友好得多。
+      if (!configured) {
+        return sendJson(res, 200, {
+          reply: '我还没有接上大脑。点右上角的设置，填一下接口地址、API Key 和模型名称，我就能真正回答你了。',
+          status: 'unconfigured'
+        });
+      }
+
+      // 历史对话（最近 20 条），保持多轮上下文
+      const history = Array.isArray(input.history) ? input.history.slice(-20) : [];
+      const messages = [{ role: 'system', content: buildSystemPrompt(cfg, { mood: input.mood, bond: input.bond }) }];
+      for (const h of history) {
+        if (!h || !h.role || !h.content) continue;
+        if (h.role !== 'user' && h.role !== 'assistant') continue;
+        messages.push({ role: h.role, content: String(h.content).slice(0, 4000) });
+      }
+      messages.push({ role: 'user', content: text });
+
+      const started = Date.now();
+      const result = await callModel(cfg, messages);
+      appendRecord('chat_reply', { text: result.content.slice(0, 2000), model: result.model, latency: Date.now() - started });
+
+      return sendJson(res, 200, {
+        reply: result.content,
+        status: 'ok',
+        model: result.model,
+        latency: Date.now() - started,
+        usage: result.usage
+      });
+    } catch (error) {
+      return sendJson(res, 502, { error: error.message });
+    }
   }
-  if (req.method === 'POST' && req.url === '/api/events') {
+
+  if (req.method === 'GET' && pathname === '/api/records') {
+    const records = fs.existsSync(recordsFile) ? fs.readFileSync(recordsFile, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).slice(-100) : [];
+    return sendJson(res, 200, { records });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/events') {
     try { const input = await readBody(req); return sendJson(res, 200, { saved: true, record: appendRecord('interaction_event', input) }); }
     catch (error) { return sendJson(res, 400, { error: error.message }); }
   }
-  if (req.method === 'POST' && req.url === '/api/voice/transcribe') return sendJson(res, 501, { enabled: false, message: '语音转文字接口已预留，后续接入识别服务。' });
+
+  if (req.method === 'POST' && pathname === '/api/voice/transcribe') {
+    return sendJson(res, 501, { enabled: false, message: '语音转文字接口已预留，后续接入识别服务。' });
+  }
+
   if (req.method === 'GET') return serveStatic(req, res);
   return sendJson(res, 404, { error: '接口不存在' });
 });
