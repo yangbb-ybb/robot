@@ -3,8 +3,23 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const {
+  PROVIDERS,
+  searchConfigOf,
+  searchReady,
+  buildTools,
+  webSearch,
+  formatSearchForModel
+} = require('./search');
+
 const ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(__dirname, 'data');
+// DATA_DIR 允许用环境变量覆盖。
+// 这是为了让自动化测试跑在独立目录里 —— 之前测试直接写 server/data/config.json，
+// 把用户的真实 API Key 配置覆盖掉了，是不可接受的。
+// 生产运行时不设这个变量，行为和以前完全一致。
+const DATA_DIR = process.env.ASSISTANT_DATA_DIR
+  ? path.resolve(process.env.ASSISTANT_DATA_DIR)
+  : path.join(__dirname, 'data');
 const PORT = Number(process.env.PORT || 3000);
 const recordsFile = path.join(DATA_DIR, 'records.jsonl');
 const configFile = path.join(DATA_DIR, 'config.json');
@@ -33,15 +48,25 @@ const DEFAULT_CONFIG = {
   model: '',
   temperature: 0.8,
   systemPrompt: '',
+  // 联网搜索配置。独立于对话模型 —— 两者的 Key 通常是不同服务商的。
+  search: {
+    enabled: false,
+    provider: 'mock',
+    apiKey: '',
+    baseUrl: ''
+  },
   updatedAt: null
 };
 
 function readConfig() {
   try {
     const raw = fs.readFileSync(configFile, 'utf8');
-    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    // search 是后加的字段，老配置文件里没有 —— 用默认值补齐，
+    // 否则下游访问 cfg.search.provider 会直接抛 TypeError
+    return { ...DEFAULT_CONFIG, ...parsed, search: { ...DEFAULT_CONFIG.search, ...(parsed.search || {}) } };
   } catch {
-    return { ...DEFAULT_CONFIG };
+    return { ...DEFAULT_CONFIG, search: { ...DEFAULT_CONFIG.search } };
   }
 }
 
@@ -61,9 +86,23 @@ function maskKey(key) {
 }
 
 // 对外暴露的配置（不含明文 Key）
+// 注意：现在有两把 Key（对话模型 + 搜索服务），两把都必须掩码。
 function publicConfig(cfg) {
-  const { apiKey, ...rest } = cfg;
-  return { ...rest, hasApiKey: Boolean(apiKey), apiKeyMasked: maskKey(apiKey) };
+  const { apiKey, search, ...rest } = cfg;
+  const s = { ...DEFAULT_CONFIG.search, ...(search || {}) };
+  return {
+    ...rest,
+    hasApiKey: Boolean(apiKey),
+    apiKeyMasked: maskKey(apiKey),
+    search: {
+      enabled: Boolean(s.enabled),
+      provider: s.provider || 'mock',
+      baseUrl: s.baseUrl || '',
+      hasApiKey: Boolean(s.apiKey),
+      apiKeyMasked: maskKey(s.apiKey),
+      ready: searchReady(cfg)
+    }
+  };
 }
 
 // 归一化接口地址。
@@ -152,50 +191,124 @@ function appendRecord(type, data) {
 // 调用 OpenAI 兼容接口。
 // 用 Node 自带的 fetch（Node 18+），不引第三方 SDK —— 少一个依赖，
 // 也避免 SDK 版本和各家兼容实现的细节差异。
+//
+// 关于 tools：只有 cfg 里启用了联网搜索且配置完整时，才会带 tools 字段。
+// 不带 tools 的请求和以前完全一样，所以没配搜索的用户零影响。
 async function callModel(cfg, messages, opts = {}) {
   if (!cfg.apiKey) throw new Error('还没有配置 API Key');
   if (!cfg.model) throw new Error('还没有填写模型名称');
 
+  const tools = opts.enableTools ? buildTools(cfg) : [];
   const endpoint = normalizeEndpoint(cfg.baseUrl);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), opts.timeout || 60000);
 
+  // 工具调用最多往返几轮。模型可能会"搜一下 → 觉得不够 → 再搜一下"，
+  // 必须设上限，否则一个判断失误就能让它无限搜下去（既慢又烧钱）。
+  const MAX_TOOL_ROUNDS = 3;
+  const toolLog = [];
+  // 复制一份，因为工具结果要追加进去，不能污染调用方传进来的数组
+  let convo = messages.slice();
+
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.apiKey}`
-      },
-      body: JSON.stringify({
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const payload = {
         model: cfg.model,
-        messages,
+        messages: convo,
         temperature: typeof cfg.temperature === 'number' ? cfg.temperature : 0.8,
         stream: false
-      }),
-      signal: controller.signal
-    });
+      };
+      // 最后一轮不再给工具，逼它必须给答案。
+      // 否则可能出现"轮数用完了但它还想搜"→ 返回空 content。
+      if (tools.length && round < MAX_TOOL_ROUNDS) {
+        payload.tools = tools;
+        payload.tool_choice = 'auto';
+      }
 
-    const raw = await response.text();
-    let data;
-    try { data = JSON.parse(raw); } catch { data = null; }
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.apiKey}`
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
 
-    if (!response.ok) {
-      // 把上游的错误尽量透出来，否则用户只会看到"请求失败"不知道哪里错了
-      const detail = data && data.error
-        ? (typeof data.error === 'string' ? data.error : (data.error.message || JSON.stringify(data.error)))
-        : raw.slice(0, 300);
-      const hint = response.status === 401 ? '（API Key 可能无效）'
-        : response.status === 404 ? '（接口地址或模型名可能不对）'
-          : response.status === 429 ? '（触发限流或额度不足）' : '';
-      throw new Error(`上游返回 ${response.status}${hint}：${detail}`);
+      const raw = await response.text();
+      let data;
+      try { data = JSON.parse(raw); } catch { data = null; }
+
+      if (!response.ok) {
+        // 把上游的错误尽量透出来，否则用户只会看到"请求失败"不知道哪里错了
+        const detail = data && data.error
+          ? (typeof data.error === 'string' ? data.error : (data.error.message || JSON.stringify(data.error)))
+          : raw.slice(0, 300);
+        const hint = response.status === 401 ? '（API Key 可能无效）'
+          : response.status === 404 ? '（接口地址或模型名可能不对）'
+            : response.status === 429 ? '（触发限流或额度不足）' : '';
+        throw new Error(`上游返回 ${response.status}${hint}：${detail}`);
+      }
+      if (!data) throw new Error('上游返回的不是合法 JSON');
+
+      const choice = data.choices && data.choices[0];
+      const msg = choice && choice.message;
+      const content = msg && (msg.content || (typeof choice.text === 'string' ? choice.text : ''));
+      const toolCalls = (msg && msg.tool_calls) || [];
+
+      // 没有工具调用 → 这就是最终答案，收工
+      if (!toolCalls.length) {
+        if (!content) throw new Error('上游没有返回内容');
+        return {
+          content: String(content).trim(),
+          usage: data.usage || null,
+          model: data.model || cfg.model,
+          toolCalls: toolLog
+        };
+      }
+
+      // 有工具调用 → 逐条执行，把结果作为 tool 消息回填，然后进入下一轮
+      convo = convo.concat([{
+        role: 'assistant',
+        content: msg.content || '',
+        tool_calls: toolCalls
+      }]);
+
+      for (const call of toolCalls) {
+        const name = call.function && call.function.name;
+        let args = {};
+        try { args = JSON.parse((call.function && call.function.arguments) || '{}'); } catch { args = {}; }
+
+        let resultText;
+        const started = Date.now();
+        try {
+          if (name !== 'web_search') throw new Error(`没有这个工具：${name}`);
+          const found = await webSearch(cfg, args.query);
+          resultText = formatSearchForModel(found);
+          toolLog.push({
+            name, query: found.query, ok: true,
+            count: found.results.length,
+            latency: found.latency,
+            urls: found.results.map(r => r.url).filter(Boolean),
+            titles: found.results.map(r => r.title).filter(Boolean)
+          });
+        } catch (error) {
+          // 搜索失败不中断对话：把错误当成工具结果回给模型，
+          // 让它自己决定是解释"查不到"还是用常识答。
+          resultText = `搜索失败：${error.message}`;
+          toolLog.push({ name, query: args.query || '', ok: false, error: error.message, latency: Date.now() - started });
+        }
+
+        convo = convo.concat([{
+          role: 'tool',
+          tool_call_id: call.id,
+          content: resultText
+        }]);
+      }
     }
-    if (!data) throw new Error('上游返回的不是合法 JSON');
 
-    const content = data.choices && data.choices[0]
-      && (data.choices[0].message && data.choices[0].message.content || data.choices[0].text);
-    if (!content) throw new Error('上游没有返回内容');
-    return { content: String(content).trim(), usage: data.usage || null, model: data.model || cfg.model };
+    // 理论上到不了这里（最后一轮没给 tools，模型只能给答案）
+    throw new Error('工具调用轮数超限，模型仍没有给出最终回答');
   } catch (error) {
     if (error.name === 'AbortError') throw new Error('请求超时，模型没有在 60 秒内响应');
     if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test(error.message || '')) {
@@ -243,7 +356,8 @@ const server = http.createServer(async (req, res) => {
       // 模型名对外可见是刻意的：用户有权知道自己在跟什么模型说话。
       // 这里只回传 model，不回传 baseUrl 和 apiKey —— 前者可能含内网信息，
       // 后者是密钥。
-      model: cfg.model || ''
+      model: cfg.model || '',
+      searchReady: searchReady(cfg)
     });
   }
 
@@ -274,12 +388,67 @@ const server = http.createServer(async (req, res) => {
         next.apiKey = String(input.apiKey || '').trim();
       }
 
+      // 搜索配置。语义和 apiKey 一致：没传的字段保留原值，
+      // 这样前端只改 provider 时不会把已有的搜索 Key 清掉。
+      if (input.search && typeof input.search === 'object') {
+        const cur = { ...DEFAULT_CONFIG.search, ...(next.search || {}) };
+        const s = input.search;
+        if (typeof s.enabled === 'boolean') cur.enabled = s.enabled;
+        if (typeof s.provider === 'string' && PROVIDERS[s.provider]) cur.provider = s.provider;
+        if (typeof s.baseUrl === 'string') cur.baseUrl = s.baseUrl.trim();
+        if (Object.prototype.hasOwnProperty.call(s, 'apiKey')) {
+          cur.apiKey = String(s.apiKey || '').trim();
+        }
+        next.search = cur;
+      }
+
       next.updatedAt = new Date().toISOString();
       writeConfig(next);
       return sendJson(res, 200, { ok: true, config: publicConfig(next) });
     } catch (error) {
       return sendJson(res, 400, { error: error.message });
     }
+  }
+
+  // 测试搜索：单独验证搜索服务能不能用，不用先跑一轮完整对话。
+// 这个接口很有必要 —— 搜索和对话是两套 key，混在一起排查很痛苦。
+  if (req.method === 'POST' && pathname === '/api/search/test') {
+    try {
+      const input = await readBody(req);
+      const saved = readConfig();
+      // 允许用"还没保存"的值来测，和 /api/config/test 保持一致的心智模型
+      const probe = { ...saved };
+      if (input.search && typeof input.search === 'object') {
+        const cur = { ...DEFAULT_CONFIG.search, ...(saved.search || {}) };
+        if (typeof input.search.enabled === 'boolean') cur.enabled = input.search.enabled;
+        if (typeof input.search.provider === 'string' && PROVIDERS[input.search.provider]) cur.provider = input.search.provider;
+        if (typeof input.search.baseUrl === 'string') cur.baseUrl = input.search.baseUrl.trim();
+        if (input.search.apiKey && String(input.search.apiKey).trim()) cur.apiKey = String(input.search.apiKey).trim();
+        probe.search = cur;
+      }
+      if (!probe.search.enabled) throw new Error('联网搜索还没启用');
+      const query = String(input.query || '今天').trim();
+      const found = await webSearch(probe, query);
+      return sendJson(res, 200, {
+        ok: true,
+        provider: found.provider,
+        latency: found.latency,
+        count: found.results.length,
+        sample: found.results.slice(0, 2)
+      });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+
+  // 搜索服务商清单，给前端渲染下拉用
+  if (req.method === 'GET' && pathname === '/api/search/providers') {
+    return sendJson(res, 200, {
+      providers: Object.entries(PROVIDERS).map(([id, p]) => ({
+        id, label: p.label, signup: p.signup, hint: p.hint,
+        needsKey: id !== 'mock'
+      }))
+    });
   }
 
   // 测试连接：用一个极短的请求验证 Key / 地址 / 模型名是否都对
@@ -295,9 +464,11 @@ const server = http.createServer(async (req, res) => {
         apiKey: typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : saved.apiKey
       };
       const started = Date.now();
+      // 测连接时不带工具：只验证"能不能连上、模型名对不对"，
+      // 避免把搜索的问题混进连通性判断里
       const result = await callModel(cfg, [
         { role: 'user', content: '回复两个字：在线' }
-      ], { timeout: 30000 });
+      ], { timeout: 30000, enableTools: false });
       return sendJson(res, 200, {
         ok: true,
         latency: Date.now() - started,
@@ -341,15 +512,25 @@ const server = http.createServer(async (req, res) => {
       messages.push({ role: 'user', content: text });
 
       const started = Date.now();
-      const result = await callModel(cfg, messages);
-      appendRecord('chat_reply', { text: result.content.slice(0, 2000), model: result.model, latency: Date.now() - started });
+      // enableTools 只有在搜索真的可用时才为 true，
+      // 没配搜索的用户请求体和以前一模一样（不带 tools 字段）
+      const toolsOn = searchReady(cfg);
+      const result = await callModel(cfg, messages, { enableTools: toolsOn });
+      appendRecord('chat_reply', {
+        text: result.content.slice(0, 2000),
+        model: result.model,
+        latency: Date.now() - started,
+        tools: result.toolCalls || []
+      });
 
       return sendJson(res, 200, {
         reply: result.content,
         status: 'ok',
         model: result.model,
         latency: Date.now() - started,
-        usage: result.usage
+        usage: result.usage,
+        // 交给前端展示"查了什么"，让用户知道这次回答背后的依据
+        toolCalls: result.toolCalls || []
       });
     } catch (error) {
       return sendJson(res, 502, { error: error.message });

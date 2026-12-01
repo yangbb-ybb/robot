@@ -2,7 +2,22 @@
 //   未配置 → 发消息 → 自动弹设置页 → 填好保存 → 回来再发 → 拿到真实回复
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
 const { app, BrowserWindow } = require('electron');
+
+// 自包含：自己拉起 mock 上游和后端，并跑在独立数据目录。
+// 原来这个脚本依赖外部先起服务，结果每次跑都改写用户的 server/data/config.json。
+const ROOT = '/Users/qidianyun/Documents/company/games';
+const TEST_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-chatflow-'));
+const TEST_ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1', ASSISTANT_DATA_DIR: TEST_DATA };
+delete TEST_ENV.NODE_OPTIONS;
+let mockProc, srvProc;
+const stopServices = () => {
+  try { mockProc && mockProc.kill('SIGKILL'); } catch { }
+  try { srvProc && srvProc.kill('SIGKILL'); } catch { }
+  try { fs.rmSync(TEST_DATA, { recursive: true, force: true }); } catch { }
+};
 
 const OUT = '/tmp/chat_shots';
 fs.mkdirSync(OUT, { recursive: true });
@@ -11,7 +26,7 @@ let pass = 0, fail = 0;
 const check = (n, c, e = '') => {
   if (c) { pass++; console.log(`  ✅ ${n}${e ? ' — ' + e : ''}`); } else { fail++; console.log(`  ❌ ${n}${e ? ' — ' + e : ''}`); }
 };
-process.on('uncaughtException', (e) => { console.error('FATAL', e); app.exit(2); });
+process.on('uncaughtException', (e) => { console.error('FATAL', e.message); stopServices(); app.exit(2); });
 
 async function send(js, text) {
   await js(`(() => {
@@ -22,6 +37,15 @@ async function send(js, text) {
 }
 
 app.whenReady().then(async () => {
+  mockProc = spawn(process.execPath, ['/tmp/mock_upstream.js'], { stdio: 'ignore', env: TEST_ENV });
+  srvProc = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, stdio: 'ignore', env: TEST_ENV });
+  let up = false;
+  for (let i = 0; i < 70; i++) {
+    try { const r = await fetch('http://127.0.0.1:3000/api/health'); if (r.ok) { up = true; break; } } catch { }
+    await sleep(150);
+  }
+  if (!up) { console.error('测试服务没起来'); stopServices(); app.exit(3); return; }
+
   const win = new BrowserWindow({ width: 1000, height: 780, show: true });
   await win.loadURL('http://127.0.0.1:3000/');
   await sleep(2200);
@@ -99,5 +123,6 @@ app.whenReady().then(async () => {
   await js(`document.body.classList.remove('compact')`);
 
   console.log(`\n${'='.repeat(46)}\n通过 ${pass} 项，失败 ${fail} 项\n${'='.repeat(46)}`);
+  stopServices();
   app.exit(fail === 0 ? 0 : 1);
 });

@@ -4,10 +4,13 @@
 // spawn 时显式传 env 更稳。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BASE = 'http://127.0.0.1:3000';
+// 独立测试数据目录：绝不碰 server/data（那是用户的真实配置）
+const TEST_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-cfgtest-'));
 const MOCK = 'http://127.0.0.1:4999';
 const LOG = '/tmp/mock_upstream.log';
 
@@ -40,7 +43,8 @@ const mock = spawn(process.execPath, ['/tmp/mock_upstream.js'], { stdio: 'ignore
 // ---- 启动服务 ----
 const server = spawn(process.execPath, ['server/index.js'], {
   cwd: ROOT,
-  stdio: ['ignore', 'pipe', 'pipe']
+  stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, ASSISTANT_DATA_DIR: TEST_DATA }
 });
 let srvLog = '';
 server.stdout.on('data', (d) => (srvLog += d));
@@ -49,6 +53,7 @@ server.stderr.on('data', (d) => (srvLog += d));
 const cleanup = () => {
   try { server.kill('SIGKILL'); } catch {}
   try { mock.kill('SIGKILL'); } catch {}
+  try { fs.rmSync(TEST_DATA, { recursive: true, force: true }); } catch {}
 };
 
 try {
@@ -144,7 +149,7 @@ try {
   }
 
   console.log('\n=== 10. 配置文件权限 ===');
-  const cfgPath = path.join(ROOT, 'server/data/config.json');
+  const cfgPath = path.join(TEST_DATA, 'config.json');
   const mode = (fs.statSync(cfgPath).mode & 0o777).toString(8);
   check('权限 600', mode === '600', `mode=${mode}`);
 

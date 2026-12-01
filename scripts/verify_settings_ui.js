@@ -2,7 +2,23 @@
 // 全部在真实 Electron 渲染进程里跑，断言打到 DOM 和网络两端。
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
 const { app, BrowserWindow } = require('electron');
+
+// 自包含 + 数据隔离：自己拉起 mock 上游和后端，跑在临时目录里。
+// 绝不读写 server/data/config.json —— 那是用户的真实配置。
+const ROOT = '/Users/qidianyun/Documents/company/games';
+const TEST_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-setui-'));
+const TEST_ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1', ASSISTANT_DATA_DIR: TEST_DATA };
+delete TEST_ENV.NODE_OPTIONS;
+
+let mockProc, srvProc;
+const stopServices = () => {
+  try { mockProc && mockProc.kill('SIGKILL'); } catch { }
+  try { srvProc && srvProc.kill('SIGKILL'); } catch { }
+  try { fs.rmSync(TEST_DATA, { recursive: true, force: true }); } catch { }
+};
 
 const OUT = '/tmp/settings_shots2';
 fs.mkdirSync(OUT, { recursive: true });
@@ -14,9 +30,18 @@ const check = (name, cond, extra = '') => {
   else { fail++; console.log(`  ❌ ${name}${extra ? ' — ' + extra : ''}`); }
 };
 
-process.on('uncaughtException', (e) => { console.error('FATAL', e); app.exit(2); });
+process.on('uncaughtException', (e) => { console.error('FATAL', e.message); stopServices(); app.exit(2); });
 
 app.whenReady().then(async () => {
+  mockProc = spawn(process.execPath, ['/tmp/mock_upstream.js'], { stdio: 'ignore', env: TEST_ENV });
+  srvProc = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, stdio: 'ignore', env: TEST_ENV });
+  let up = false;
+  for (let i = 0; i < 70; i++) {
+    try { const r = await fetch('http://127.0.0.1:3000/api/health'); if (r.ok) { up = true; break; } } catch { }
+    await sleep(150);
+  }
+  if (!up) { console.error('测试服务没起来'); stopServices(); app.exit(3); return; }
+
   const win = new BrowserWindow({ width: 1000, height: 780, show: true });
   await win.loadURL('http://127.0.0.1:3000/');
   await sleep(2200);
@@ -132,5 +157,6 @@ app.whenReady().then(async () => {
   check('hasApiKey=true', cfg.config.hasApiKey === true);
 
   console.log(`\n${'='.repeat(46)}\n通过 ${pass} 项，失败 ${fail} 项\n${'='.repeat(46)}`);
+  stopServices();
   app.exit(fail === 0 ? 0 : 1);
 });

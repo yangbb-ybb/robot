@@ -45,6 +45,13 @@
   <style>
     :root { color-scheme: dark; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: transparent; color: #eef1f5; }
     * { box-sizing: border-box; }
+    /* HTML 的 hidden 属性只是给浏览器的一条"建议"，本质是 display:none，
+       但优先级最低。只要元素自己带了 display:flex / display:grid（比如 .field），
+       就会把 hidden 完全覆盖掉 —— 元素设了 hidden 却照样显示。
+       这次就踩到了：mock 模式该隐藏的 Key 字段仍然可见，
+       而断言查的是 el.hidden（JS 属性，值为 true）所以报了通过。
+       这条规则让 hidden 真正生效，别再靠 display 值碰运气。 */
+    [hidden] { display: none !important; }
     html, body { min-height: 100%; }
     body { margin: 0; min-height: 100vh; overflow: hidden; background: #11151a; }
     .app { height: 100vh; min-height: 0; display: grid; grid-template-rows: 36px minmax(0, 1fr); grid-template-columns: minmax(280px, 1fr) minmax(340px, 440px); overflow: hidden; background: #11151a; border-radius: 14px; }
@@ -211,6 +218,24 @@
     .link-btn { padding: 0; border: 0; background: none; color: #8fb0d4; font-size: 11.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(143, 176, 212, .4); }
     .link-btn:hover { color: #b6cde8; background: none; text-decoration-color: rgba(182, 205, 232, .8); }
     .persona-tools .hint { margin: 0; }
+
+    /* 开关行：整行可点，右侧一个滑动开关。
+       用 checkbox + 兄弟选择器实现，不写 JS 管状态 —— 状态就存在 input 里，
+       少一处能不同步的地方。 */
+    .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer; }
+    .switch-row > span:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .switch-label { font-size: 13px; color: #dfe5ec; }
+    .switch-hint { font-size: 11.5px; line-height: 1.5; color: #6f7a89; }
+    .switch { position: relative; flex: 0 0 auto; width: 38px; height: 22px; }
+    .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
+    .switch i { position: absolute; inset: 0; border-radius: 999px; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .1); transition: background .18s ease, border-color .18s ease; pointer-events: none; }
+    .switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #8b95a3; transition: transform .18s ease, background .18s ease; }
+    .switch input:checked + i { background: rgba(126, 200, 162, .30); border-color: rgba(126, 200, 162, .55); }
+    .switch input:checked + i::after { transform: translateX(16px); background: #7ec8a2; }
+    .switch input:focus-visible + i { box-shadow: 0 0 0 3px rgba(120, 150, 190, .22); }
+
+    /* select 复用 .input 的外观，但要单独处理原生箭头 */
+    select.input { appearance: none; -webkit-appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, #7d8796 50%), linear-gradient(135deg, #7d8796 50%, transparent 50%); background-position: calc(100% - 16px) 16px, calc(100% - 11px) 16px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; cursor: pointer; }
     .chip { height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12px; color: #9aa3af; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .10); transition: background .16s ease, color .16s ease, border-color .16s ease; }
     .chip:hover { color: #dfe5ec; background: rgba(255, 255, 255, .085); border-color: rgba(255, 255, 255, .18); }
     .chip[aria-pressed="true"] { color: #e6eef8; background: rgba(148, 178, 216, .16); border-color: rgba(148, 178, 216, .40); }
@@ -397,6 +422,50 @@
               <span class="val" id="cfgTempVal">0.8</span>
             </div>
             <span class="hint">越低越稳定克制，越高越发散。日常聊天 0.7–0.9 比较自然。</span>
+          </div>
+        </div>
+      <div class="card">
+          <h3 class="card-title">联网搜索</h3>
+          <p class="card-desc">开启后，她遇到需要实时信息的问题（行情、新闻、天气）会自己联网查，不需要你手动喂数据。闲聊和写代码这类问题不会触发搜索，不会拖慢速度。</p>
+
+          <div class="field">
+            <label class="switch-row" for="cfgSearchEnabled">
+              <span>
+                <span class="switch-label">启用联网搜索</span>
+                <span class="switch-hint" id="searchStateText">关闭时她的知识只有训练数据</span>
+              </span>
+              <span class="switch"><input id="cfgSearchEnabled" type="checkbox"><i aria-hidden="true"></i></span>
+            </label>
+          </div>
+
+          <div id="searchFields" hidden>
+            <div class="field">
+              <label for="cfgSearchProvider">搜索服务商</label>
+              <select id="cfgSearchProvider" class="input">
+                <option value="mock">本地模拟（测试用，不联网）</option>
+                <option value="tavily">Tavily</option>
+                <option value="serper">Serper (Google)</option>
+                <option value="bocha">博查 Bocha</option>
+              </select>
+              <span class="hint" id="providerHint"></span>
+            </div>
+
+            <div class="field" id="searchKeyField">
+              <label for="cfgSearchKey">搜索 API Key</label>
+              <input id="cfgSearchKey" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="">
+              <span class="hint" id="searchKeyHint">搜索服务的 Key 和对话模型的 Key 是两回事，需要单独申请。</span>
+            </div>
+
+            <div class="field" id="searchBaseField">
+              <label for="cfgSearchBase">接口地址（可选）</label>
+              <input id="cfgSearchBase" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="留空使用服务商默认地址">
+              <span class="hint">国内访问不畅时可以填自己的代理地址。</span>
+            </div>
+
+            <div class="persona-tools">
+              <button id="testSearch" class="link-btn" type="button">测试搜索</button>
+              <span class="hint" id="searchTestState"></span>
+            </div>
           </div>
         </div>
       </div>
@@ -1478,8 +1547,115 @@
     const fillDefaultPersona = document.querySelector('#fillDefaultPersona');
     const cfgPersona = document.querySelector('#cfgPersona');
 
+    // ---- 联网搜索 ----
+    const cfgSearchEnabled = document.querySelector('#cfgSearchEnabled');
+    const cfgSearchProvider = document.querySelector('#cfgSearchProvider');
+    const cfgSearchKey = document.querySelector('#cfgSearchKey');
+    const cfgSearchBase = document.querySelector('#cfgSearchBase');
+    const searchFields = document.querySelector('#searchFields');
+    const searchKeyField = document.querySelector('#searchKeyField');
+    const searchBaseField = document.querySelector('#searchBaseField');
+    const providerHint = document.querySelector('#providerHint');
+    const searchKeyHint = document.querySelector('#searchKeyHint');
+    const searchStateText = document.querySelector('#searchStateText');
+    const searchTestState = document.querySelector('#searchTestState');
+
+    let searchHasKey = false;   // 服务端是否已存了搜索 Key
+    let searchKeyCleared = false;
+
+    const PROVIDER_INFO = {
+      mock: { hint: '不联网，返回固定样例。用来确认整条链路能跑通 —— 选它也能让她"查"，但内容是假的。', needsKey: false },
+      tavily: { hint: '专为 AI 设计，返回内容已含正文摘要，最适合直接喂给模型。有免费额度。', needsKey: true },
+      serper: { hint: '基于 Google 结果，覆盖广。只返回标题和摘要，正文要再抓。', needsKey: true },
+      bocha: { hint: '国内可直连，中文内容质量较好。', needsKey: true }
+    };
+
+    // 根据服务商切换字段可见性和提示文案
+    const syncSearchFields = () => {
+      const on = cfgSearchEnabled.checked;
+      searchFields.hidden = !on;
+      const p = cfgSearchProvider.value;
+      const info = PROVIDER_INFO[p] || PROVIDER_INFO.mock;
+
+      providerHint.textContent = info.hint;
+      searchKeyField.hidden = !info.needsKey;
+      searchBaseField.hidden = p === 'mock';
+
+      if (info.needsKey) {
+        if (searchHasKey && !searchKeyCleared) {
+          cfgSearchKey.placeholder = '已保存（留空不修改）';
+          searchKeyHint.textContent = '已保存搜索 Key。留空表示不修改，重新输入则覆盖。';
+          searchKeyHint.className = 'hint ok';
+        } else {
+          cfgSearchKey.placeholder = '粘贴搜索服务的 Key';
+          searchKeyHint.textContent = '搜索服务的 Key 和对话模型的 Key 是两回事，需要单独申请。';
+          searchKeyHint.className = 'hint';
+        }
+      }
+
+      searchStateText.textContent = on
+        ? `已开启 · 当前用 ${cfgSearchProvider.options[cfgSearchProvider.selectedIndex].textContent}`
+        : '关闭时她的知识只有训练数据';
+      searchStateText.className = 'switch-hint' + (on ? ' on' : '');
+    };
+
+    const fillSearchForm = (config) => {
+      const s = (config && config.search) || {};
+      cfgSearchEnabled.checked = Boolean(s.enabled);
+      const p = s.provider || 'mock';
+      if (PROVIDER_INFO[p]) cfgSearchProvider.value = p;
+      cfgSearchBase.value = s.baseUrl || '';
+      searchHasKey = Boolean(s.hasApiKey);
+      searchKeyCleared = false;
+      cfgSearchKey.value = '';
+      searchTestState.textContent = '';
+      syncSearchFields();
+    };
+
+    cfgSearchEnabled.addEventListener('change', syncSearchFields);
+    cfgSearchProvider.addEventListener('change', () => {
+      // 换服务商时清掉"已保存"的假象 —— 旧 Key 大概率对新服务商无效
+      searchHasKey = false;
+      searchKeyCleared = false;
+      cfgSearchKey.value = '';
+      searchTestState.textContent = '';
+      syncSearchFields();
+    });
+    cfgSearchKey.addEventListener('input', () => {
+      searchKeyCleared = false;
+    });
+
+    document.querySelector('#testSearch').addEventListener('click', async (event) => {
+      const btn = event.currentTarget;
+      if (!cfgSearchEnabled.checked) { searchTestState.textContent = '先打开上面的开关'; searchTestState.className = 'hint err'; return; }
+      btn.disabled = true;
+      searchTestState.textContent = '正在搜索…';
+      searchTestState.className = 'hint busy';
+      try {
+        const body = { query: '今天 新闻', search: { enabled: true, provider: cfgSearchProvider.value, baseUrl: cfgSearchBase.value.trim() } };
+        const typed = cfgSearchKey.value.trim();
+        if (typed) body.search.apiKey = typed;
+        const res = await fetch('/api/search/test', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || '搜索失败');
+        searchTestState.textContent = `连通 · ${data.latency}ms · 返回 ${data.count} 条`;
+        searchTestState.className = 'hint ok';
+      } catch (error) {
+        searchTestState.textContent = `失败：${error.message}`;
+        searchTestState.className = 'hint err';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // 默认人设文本由服务端下发（服务端才是唯一真相源，改后端不用改前端）
     let defaultPersonaText = '';
+
+    // 搜索是否可用。聊天提交时用来决定要不要显示"正在上网查"——
+// 每轮都去问一次接口太浪费，读到配置后缓存住。
+    let searchReadyCache = false;
 
     // 只有地址和模型名是"必须重新填"的；Key 只要能保留就不用重填。
     let savedHasKey = false;
@@ -1577,6 +1753,8 @@
       }
       markPreset(config.baseUrl || '');
       updateModelBadge(config);
+      fillSearchForm(config);
+      searchReadyCache = Boolean(config && config.search && config.search.ready);
     };
 
     const loadConfig = async () => {
@@ -1601,6 +1779,18 @@
       const typed = cfgApiKey.value.trim();
       if (keyCleared) body.apiKey = '';
       else if (typed) body.apiKey = typed;
+
+      // 搜索配置也一起提交。apiKey 同样遵循"没填就不改"。
+      const search = {
+        enabled: cfgSearchEnabled.checked,
+        provider: cfgSearchProvider.value,
+        baseUrl: cfgSearchBase.value.trim()
+      };
+      const searchTyped = cfgSearchKey.value.trim();
+      if (searchKeyCleared) search.apiKey = '';
+      else if (searchTyped) search.apiKey = searchTyped;
+      body.search = search;
+
       return body;
     };
 
@@ -1691,6 +1881,13 @@
       const body = collectConfig();
       if (!body.baseUrl) { setNote('先填接口地址', 'err'); cfgBaseUrl.focus(); return; }
       if (!body.model) { setNote('先填模型名称', 'err'); cfgModel.focus(); return; }
+      // 搜索是可选的，开了但没填 Key 就明确拦一下，否则用户会以为开了就能用
+      if (body.search.enabled && body.search.provider !== 'mock'
+        && !body.search.apiKey && !searchHasKey) {
+        setNote(`先填 ${cfgSearchProvider.options[cfgSearchProvider.selectedIndex].textContent} 的搜索 Key`, 'err');
+        cfgSearchKey.focus();
+        return;
+      }
 
       btn.disabled = true;
       setNote('正在保存…', 'busy');
@@ -1705,7 +1902,8 @@
         // 用服务端返回的配置回填：这样掩码、updatedAt 都以服务端为准，
         // 避免前端自己猜"现在到底存成什么样了"
         fillForm(data.config || {}, defaultPersonaText);
-        setNote('已保存 · 现在可以和她正经聊天了', 'ok');
+        const searchOn = data.config?.search?.ready;
+        setNote(searchOn ? '已保存 · 模型和联网搜索都已就绪' : '已保存 · 现在可以和她正经聊天了', 'ok');
         statusEl.textContent = '模型已接入';
         // 保存成功顺手退回去，少一次点击。但只在这个页面是从聊天页进来时退，
         // 否则用户可能还想接着改人设。
@@ -1740,6 +1938,7 @@
       try {
         const res = await fetch('/api/health');
         const data = await res.json();
+        searchReadyCache = Boolean(data.searchReady);
         statusEl.textContent = data.aiConfigured
           ? '模型已接入 · 语音功能待接入'
           : '模型未配置 · 点右上角齿轮开始';
@@ -1787,6 +1986,17 @@
       statusEl.textContent = '正在思考…';
       const pending = add('正在思考…', 'assistant pending');
       showBubble('让我想一想。', 8000);
+      // 开了联网搜索时，这轮可能要几秒。给个"可能在上网查"的提示，
+      // 否则用户会以为卡住了。不是精确状态，但比静止好。
+      let searchingTimer = null;
+      if (searchReadyCache) {
+        searchingTimer = setTimeout(() => {
+          if (pending.isConnected) {
+            pending.textContent = '正在上网查资料…';
+            statusEl.textContent = '联网搜索中…';
+          }
+        }, 1200);
+      }
       try {
         const response = await fetch('/api/chat', {
           method: 'POST',
@@ -1802,6 +2012,7 @@
           })
         });
         const data = await response.json();
+        if (searchingTimer) clearTimeout(searchingTimer);
         if (!response.ok) throw new Error(data.error || '请求失败');
         pending.remove();
         spinSpeed = 0;
@@ -1825,6 +2036,15 @@
         // 嘴型持续时长按回复长度估，最短 1.2s，最长 8s
         speakMouth(Math.min(8000, Math.max(1200, data.reply.length * 90)));
         add(data.reply, 'assistant');
+        // 如果这轮真的联网了，把"查了什么"标出来。
+        // 用户看到依据才敢相信内容，也才知道该不该让她查。
+        const used = (data.toolCalls || []).filter(t => t.ok);
+        if (used.length) {
+          const queries = [...new Set(used.map(t => t.query).filter(Boolean))];
+          add(`联网查了：${queries.join('、') || '相关资料'}（${used.reduce((n, t) => n + (t.count || 0), 0)} 条结果）`, 'log');
+        } else if ((data.toolCalls || []).length) {
+          add('想联网查但没搜到，这次是按已有知识答的', 'log');
+        }
         showBubble('说完了，你接着讲。');
         statusEl.textContent = data.model ? `已连接 · ${data.model}` : '后端已连接 · 数据已记录';
         updateBond(5);

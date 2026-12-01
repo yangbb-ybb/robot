@@ -1,6 +1,7 @@
 // 模型徽标 + 人设改动 的界面验证
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow } = require('electron');
 
@@ -19,7 +20,8 @@ let mock, srv;
 // 不是 node。直接 spawn 它去跑一个普通 node 脚本会起不来（表现就是
 // 前几步能通、后面突然 fetch failed，因为服务根本没活着）。
 // 必须给它 ELECTRON_RUN_AS_NODE=1，让它按 node 的方式执行。
-const NODE_ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+const TEST_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-iso-'));
+const NODE_ENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1', ASSISTANT_DATA_DIR: TEST_DATA };
 delete NODE_ENV.NODE_OPTIONS;
 const startServices = () => {
   mock = spawn(process.execPath, ['/tmp/persona_mock.js'], { stdio: 'ignore', env: NODE_ENV });
