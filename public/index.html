@@ -4,6 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>3D 智能聊天助手</title>
+  <!-- ============================================================
+       悬浮模式首帧防闪：这一段必须在 <style> 之前、同步执行。
+
+       原因：body / .app / .stage 的默认背景都是深色（#11151a / #171b21），
+       只有 body.compact 生效时才变透明。而 compact class 原本是在页面
+       末尾的脚本里、等 window.desktop.getMode() 这个 IPC 往返回来才加的。
+       浏览器在解析到那里之前早就画出了第一帧 —— 于是悬浮窗一显示就是
+       一块深色卡片，写着"正在加载 3D 模型…"，几百毫秒后才变透明。
+       这就是用户看到的"闪一下"。
+
+       修法：在这里同步判断 URL 参数和窗口宽度，直接把 class 写进 <html>，
+       并把关键容器的透明规则一起内联进去。这样第一帧画出来就是透明的，
+       没有任何"先深后透明"的过渡。
+       ============================================================ -->
+  <script>
+    (function () {
+      var compact =
+        new URLSearchParams(location.search).get('mode') === 'compact' ||
+        window.innerWidth <= 560;
+      if (!compact) return;
+      document.documentElement.classList.add('compact-boot');
+      // 样式表还没解析，先内联兜住首帧，避免浏览器用默认深色画一次
+      var s = document.createElement('style');
+      s.textContent =
+        'html.compact-boot,html.compact-boot body,' +
+        'html.compact-boot .app,html.compact-boot .stage{' +
+        'background:transparent!important;border-radius:0!important;}' +
+        'html.compact-boot .chat,html.compact-boot .brand,' +
+        'html.compact-boot .stage-tip,html.compact-boot .mood-ring{display:none!important;}';
+      document.head.appendChild(s);
+    })();
+  </script>
   <script type="importmap">
     { "imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -401,6 +433,15 @@
     // 主动路径仍然是点击时先切 class（见下面的 mode 点击处理），
     // 那条路径不依赖任何事件时序，才是真正消掉中间态的地方。
     const COMPACT_MAX_WIDTH = 560;
+
+    // 把 <head> 里那段同步判断（compact-boot）落到 body 上。
+    // 那段负责"第一帧别画深色"，这里负责"JS 起来后走正常路径"。
+    // 两处都做，是因为 head 那段为了让首帧透明用了 !important 内联样式，
+    // 而后续的所有逻辑（相机、标签、布局）都认 body.compact，必须同步过来。
+    if (document.documentElement.classList.contains('compact-boot')) {
+      document.body.classList.add('compact');
+    }
+
     const syncModeByWidth = () => {
       // 只做一件事：窗口处在悬浮尺寸时，确保背景是透明的。
       //
@@ -1130,6 +1171,10 @@
     const applyMode = (modeName) => {
       const compact = modeName === 'compact';
       document.body.classList.toggle('compact', compact);
+      // 退出悬浮时把 <head> 那段的 boot 标记也撤掉。
+      // 那段为了抢首帧用了 !important 内联样式，留着不放的话，
+      // 一旦这个窗口要显示完整界面，背景会被它死死按在透明上。
+      if (!compact) document.documentElement.classList.remove('compact-boot');
       updateModeLabel(compact);
       applyCameraLayout(compact);
       // 等窗口尺寸和 CSS 完成一轮布局后再同步 renderer，避免 UI 与模型错一拍。
@@ -1141,13 +1186,18 @@
 
     if (window.desktop) {
       window.desktop.getAlwaysOnTop().then(updatePinLabel);
-      // 初始同步。原则上以主进程为准，但有一种情况必须让宽度说话：
-      // 主进程报 normal（它会自己设 1180），而窗口实际已经是悬浮尺寸。
-      // 这时如果听主进程的，页面就会画成深色卡片铺满 360×400 的窗口 ——
-      // 正好是"透明背景没了"的样子。窗口尺寸是硬事实，以它为准更安全。
+      // 初始同步。这里有三条信息源，优先级从高到低：
+      //
+      // 1) URL 上的 ?mode=compact —— 悬浮窗专用。
+      //    悬浮窗是一个独立窗口，主进程在它加载前就知道它是什么模式。
+      //    带上这个参数，页面第一帧就能是透明紧凑布局，不会先画出深色
+      //    卡片再变透明（那就是用户看到的"闪一下"）。
+      // 2) 窗口宽度 —— 硬事实。窄窗不可能是完整聊天布局。
+      // 3) 主进程状态 —— 兜底。
+      const urlCompact = new URLSearchParams(location.search).get('mode') === 'compact';
       window.desktop.getMode().then((value) => {
         const byWidth = window.innerWidth <= COMPACT_MAX_WIDTH;
-        applyMode(byWidth || value ? 'compact' : 'normal');
+        applyMode(urlCompact || byWidth || value ? 'compact' : 'normal');
       });
       // 状态以 aria-pressed 为准，不用文字内容判断（文字已固定成"置顶"）
       pin.addEventListener('click', async () => {

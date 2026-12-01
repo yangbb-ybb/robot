@@ -7,10 +7,10 @@ app.commandLine.appendSwitch('no-sandbox');
 // 3D model-viewer 依赖 WebGL；不能禁用 GPU，否则模型会加载但无法渲染。
 
 let mainWindow;
+let compactWindow;
 let tray;
 let serverProcess;
 let compactMode = false;
-let normalBounds = { width: 1180, height: 760 };
 const settingsFile = path.join(app.getPath('userData'), 'settings.json');
 let settings = { alwaysOnTop: false };
 
@@ -30,61 +30,205 @@ function setAlwaysOnTop(value) {
   if (tray) createTrayMenu();
 }
 
+// 渐变时长（毫秒）。淡出 + 淡入各 140ms，交叉约 280ms：
+// 快到不拖沓，又足够让人眼看出"柔和地隐去 / 浮出来"，而不是"啪一下"。
+const FADE_MS = 140;
+const FADE_STEP_MS = 16; // 约 60fps
+
+// 悬浮窗尺寸与边距（离屏幕右下角多少像素）
+const COMPACT_W = 360;
+const COMPACT_H = 400;
+const COMPACT_MARGIN = 20;
+
+// 把窗口不透明度在 duration 内从 from 平滑过渡到 to。
+//
+// 关键：必须逐帧 setOpacity，不能直接跳。直接跳到 0 就是"啪一下没了"，
+// 正是要避免的突兀感。缓动函数用 easeInOutQuad（两端慢、中间快），
+// 比线性更接近自然的光学淡入淡出。
+function fadeOpacity(win, from, to, duration = FADE_MS) {
+  return new Promise((resolve) => {
+    if (!win || win.isDestroyed()) return resolve();
+    if (process.platform !== 'darwin' && process.platform !== 'win32') return resolve();
+    const steps = Math.max(1, Math.round(duration / FADE_STEP_MS));
+    let i = 0;
+    try { win.setOpacity(from); } catch { return resolve(); }
+    const timer = setInterval(() => {
+      if (!win || win.isDestroyed()) { clearInterval(timer); return resolve(); }
+      i += 1;
+      const t = i / steps;
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      try { win.setOpacity(Math.min(1, Math.max(0, from + (to - from) * eased))); } catch { clearInterval(timer); return resolve(); }
+      if (i >= steps) { clearInterval(timer); resolve(); }
+    }, FADE_STEP_MS);
+  });
+}
+
+// 悬浮窗里只有机器人本体，没有聊天面板（body.compact .chat 是 display:none），
+// 所以它是一个纯展示窗口，丢聊天记录也无所谓 —— 记录全在主窗里活着。
+function createCompactWindow() {
+  if (compactWindow && !compactWindow.isDestroyed()) return compactWindow;
+
+  compactWindow = new BrowserWindow({
+    width: COMPACT_W,
+    height: COMPACT_H,
+    // 尺寸从一开始就是小窗，这是透明能生效的前提（见 setCompactMode 注释）。
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    roundedCorners: false,
+    title: '3D 智能聊天助手',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js')
+    }
+  });
+
+  // 悬浮窗始终置顶，且不允许被其它窗口盖住（避免点一下就沉下去找不回来）
+  compactWindow.setAlwaysOnTop(true, 'floating');
+  compactWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  compactWindow.loadURL('http://127.0.0.1:3000/?mode=compact');
+  // 注意：这里**不能**在 ready-to-show 里 showInactive()。
+  // 那样窗口会在主窗还在淡出的中途、以不透明度 1 突然蹦出来 —— 用户看到的是
+  // 两个窗口短暂叠在一起（深色大窗 + 悬浮窗）。
+  // 显示时机完全交给 setCompactMode，由它保证"主窗先彻底消失，再淡入悬浮窗"。
+  // 悬浮窗是无边框的，页面里 body.compact 又把工具栏/聊天区全藏了，
+  // 所以它身上没有任何按钮能退回完整窗口。给一个右键菜单兜底，
+  // 否则用户切进去就只能靠托盘图标才能出来。
+  compactWindow.webContents.on('context-menu', () => {
+    Menu.buildFromTemplate([
+      { label: '还原成聊天窗口', click: () => setCompactMode(false) },
+      { type: 'separator' },
+      { label: '退出', click: () => { app.isQuitting = true; app.quit(); } }
+    ]).popup({ window: compactWindow });
+  });
+  compactWindow.on('closed', () => { compactWindow = null; });
+  return compactWindow;
+}
+
+function positionCompactWindow() {
+  if (!compactWindow || compactWindow.isDestroyed()) return;
+  const workArea = screen.getPrimaryDisplay().workArea;
+  compactWindow.setPosition(
+    workArea.x + workArea.width - COMPACT_W - COMPACT_MARGIN,
+    workArea.y + workArea.height - COMPACT_H - COMPACT_MARGIN
+  );
+}
+
 function setCompactMode(value) {
   compactMode = Boolean(value);
   if (!mainWindow) return compactMode;
-  // 这里【不要】调用 setBackgroundColor，也不要往中间插等待或遮罩。
+
+  // ============================================================
+  // 为什么是"两个窗口"而不是"一个窗口改尺寸"（这段别删，是踩了血的）
   //
-  // 截图里"缩小瞬间整块深色先出现、过一下才消失"，来源有两个，都要堵掉：
+  // 老做法是把主窗口 setSize 缩成 360×400。实测发现：transparent:true 的
+  // 窗口一旦被 setSize 缩小，Chromium 合成层就不再重新应用透明，整窗被
+  // 涂成 #12151a 的深色卡片。那个深色不在 DOM 里 —— 把 body.innerHTML
+  // 换成 <div>TEST</div> 它都还在，页面所有元素（含 canvas 四角）alpha
+  // 全是 0。试过无效：setBackgroundColor、setHasShadow、hide→setSize→show、
+  // invalidate()、color-scheme、去掉 titleBarStyle/visualEffectState/
+  // trafficLightPosition、改 webPreferences。
   //
-  // 1) 窗口底色。它由合成器绘制，和 setSize 一起下发时没有顺序保证：
-  //    窗口先缩到 360×400，底色变更还没传到合成器，新尺寸窗口就被旧底色
-  //    涂满（连 14px 圆角都被填平，这正是截图能看出它是底色而非页面的证据）。
-  //    可窗口根本不需要深色底：正常模式下页面 body 已经把整窗铺满，
-  //    底色被完全盖住。所以让它永远透明，深色无从闪起。
+  // 唯一"看起来"有效的是缩完再 webContents.reload()，但实测 4 轮里只成功
+  // 2 轮（50%），而且 reload 会清空聊天记录（记录只存在 DOM 里）。
   //
-  // 2) 页面自身的深色布局。缩窗的那一刻页面还是正常模式的深色卡片，
-  //    窗口一变小，露出的是"被裁掉一半的深色 UI"，等 IPC 到了才变透明。
-  //    所以顺序必须是：先通知页面切透明 → 缩窗口。
-  //    这里 send 是异步的，但页面收到后只是加一个 class，而窗口缩放
-  //    本身也要走一轮合成，两者在实测里能对上；关键是别在中间加定时器。
+  // 真正的规律是：窗口"直接以小尺寸创建" → 透明正常；
+  //              "从大尺寸 setSize 缩小" → 深色。
+  //
+  // 所以现在改用独立悬浮窗：它天生就是 360×400，走的是那条 100% 透明的
+  // 路径。主窗则永远不 setSize、更不 reload —— 透明一直有效，聊天记录
+  // 一直活着。切换只是"一个淡出隐藏、另一个淡入显示"，干净对称。
+  // ============================================================
+
   if (compactMode) {
-    normalBounds = mainWindow.getBounds();
-    if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) mainWindow.setWindowButtonVisibility(false);
-    // 先让页面变透明，再缩放
-    mainWindow.webContents.send('window:mode-changed', 'compact');
-    mainWindow.setAlwaysOnTop(true);
-    mainWindow.setResizable(false);
-    mainWindow.setMinimumSize(280, 300);
-    mainWindow.setSize(360, 400);
-    const workArea = screen.getPrimaryDisplay().workArea;
-    mainWindow.setPosition(workArea.x + workArea.width - 380, workArea.y + workArea.height - 420);
-    mainWindow.setSkipTaskbar(true);
-    // 缩小后必须 reload —— 这一句是"透明背景"的关键，不要删。
+    const win = createCompactWindow();
+    positionCompactWindow();
+    if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) {
+      mainWindow.setWindowButtonVisibility(false);
+    }
+
+    // 严格串行：主窗完整淡出 → hide → 悬浮窗才淡入。
     //
-    // 实测：窗口从 1180×760 缩到 360×400 之后，Chromium 的合成层不会
-    // 重新应用 transparent，页面自己明明全是 rgba(0,0,0,0)（连 canvas
-    // 四角 alpha 都是 0），窗口却整块被涂成 #12151a 的深色卡片。
-    // 把 body 的 innerHTML 清空都没用 —— 那个深色不在 DOM 里。
+    // 之前写成了"交叉淡入淡出"（主窗淡出的同时悬浮窗淡入），看着更顺，
+    // 实际很糟：两个窗口在那 140ms 里同时可见且互相重叠，用户看到的是
+    // 一个深色大窗上面压着一个小窗，比闪烁还乱。透明窗口的 alpha 叠加
+    // 不会像普通图层那样自然过渡，叠在一起就是脏的。
     //
-    // 试过无效的手段：setBackgroundColor('#00000000')、setHasShadow(false)、
-    // hide→setSize→show、webContents.invalidate()、改 color-scheme、
-    // 去掉 titleBarStyle / visualEffectState / trafficLightPosition。
-    //
-    // 唯一有效的是 reload：让渲染进程重新初始化，透明才会重新生效。
-    // 因为此时页面已经处在悬浮尺寸、且 compact 类会由宽度自愈立刻补上，
-    // reload 后画面直接就是透明紧凑态，看不到中间过程。
-    mainWindow.webContents.reload();
+    // 串行虽然总时长长一点（约 280ms），但每一帧都只有"一个窗口"在变，
+    // 而且中间那一下是"主窗淡出消失 → 悬浮窗浮出"，读起来是干净的。
+    const showCompact = () => {
+      if (!compactWindow || compactWindow.isDestroyed()) return;
+      compactWindow.webContents.send('window:mode-changed', 'compact');
+      // 顺序很关键：先设 opacity=0 再 show，否则会有一帧以 opacity=1 露出来。
+      compactWindow.setOpacity(0);
+      compactWindow.showInactive();
+      fadeOpacity(compactWindow, 0, 1);
+    };
+
+    // 悬浮窗页面就绪的时刻，和主窗淡出完成的时刻，都要等到。
+    // 两个条件缺一不可：
+    //   - 页面没画好就淡入 → 看到空窗
+    //   - 主窗没淡完就淡入 → 两个窗口叠在一起
+    let pageReady = false;
+    let mainGone = false;
+    const tryShow = () => {
+      if (!pageReady || !mainGone) return;
+      showCompact();
+    };
+
+    if (win.webContents.isLoading()) {
+      win.webContents.once('did-finish-load', () => setTimeout(() => { pageReady = true; tryShow(); }, 120));
+      // 兜底：无论如何 1.5s 内必须继续，绝不让用户点了没反应
+      setTimeout(() => { pageReady = true; tryShow(); }, 1500);
+    } else {
+      setTimeout(() => { pageReady = true; tryShow(); }, 60);
+    }
+
+    // 主窗先彻底消失，再轮到悬浮窗
+    fadeOpacity(mainWindow, 1, 0).then(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      mainWindow.hide();
+      mainGone = true;
+      tryShow();
+    });
   } else {
-    if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) mainWindow.setWindowButtonVisibility(true);
-    mainWindow.setSkipTaskbar(false);
-    mainWindow.setResizable(true);
-    mainWindow.setMinimumSize(860, 620);
-    mainWindow.setSize(normalBounds.width, normalBounds.height);
-    mainWindow.center();
-    mainWindow.setAlwaysOnTop(settings.alwaysOnTop);
-    // 恢复时同样先让页面画好深色，再让窗口变不透明
-    mainWindow.webContents.send('window:mode-changed', 'normal');
+    if (process.platform === 'darwin' && mainWindow.setWindowButtonVisibility) {
+      mainWindow.setWindowButtonVisibility(true);
+    }
+    // 还原：淡出悬浮窗 → 主窗淡入。主窗缩回原尺寸的动作根本不存在，
+    // 因为它从来没被改过，直接 show 就是原来那块 1180×760。
+    const back = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      // 同样先 opacity=0 再 show，避免有一帧以 opacity=1 闪出来
+      mainWindow.setOpacity(0);
+      mainWindow.showInactive();
+      mainWindow.webContents.send('window:mode-changed', 'normal');
+      fadeOpacity(mainWindow, 0, 1).then(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.setOpacity(1);
+        mainWindow.focus();
+      });
+    };
+
+    if (compactWindow && !compactWindow.isDestroyed()) {
+      fadeOpacity(compactWindow, compactWindow.getOpacity(), 0).then(() => {
+        if (compactWindow && !compactWindow.isDestroyed()) compactWindow.hide();
+        back();
+      });
+    } else {
+      back();
+    }
   }
   createTrayMenu();
   return compactMode;
@@ -155,16 +299,28 @@ function createWindow() {
   });
 }
 
+function showMainWindow() {
+  // 悬浮模式下主窗是隐藏的。此时若要求"显示助手"，必须先退出悬浮模式，
+  // 否则会出现主窗和悬浮窗同时存在、两个都以为自己是当前窗口的混乱状态。
+  if (compactMode) {
+    setCompactMode(false);
+    return;
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.show();
+  mainWindow.focus();
+}
+
 function createTrayMenu() {
   if (process.platform === 'darwin' && app.dock) {
     app.dock.setMenu(Menu.buildFromTemplate([
       { label: '切换到机器人悬浮模式', enabled: !compactMode, click: () => setCompactMode(true) },
-      { label: '恢复完整聊天窗口', enabled: compactMode, click: () => { setCompactMode(false); mainWindow.show(); mainWindow.focus(); } }
+      { label: '恢复完整聊天窗口', enabled: compactMode, click: () => setCompactMode(false) }
     ]));
   }
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '显示助手', click: () => { mainWindow.show(); mainWindow.focus(); } },
-    { label: '隐藏窗口', click: () => mainWindow.hide() },
+    { label: '显示助手', click: showMainWindow },
+    { label: '隐藏窗口', click: () => { if (mainWindow) mainWindow.hide(); } },
     { type: 'separator' },
     { label: '窗口置顶', type: 'checkbox', checked: settings.alwaysOnTop, click: (item) => setAlwaysOnTop(item.checked) },
     { label: '切换到机器人悬浮模式', enabled: !compactMode, click: () => setCompactMode(true) },
@@ -178,7 +334,7 @@ function createTray() {
   tray = new Tray(nativeImage.createEmpty());
   tray.setToolTip('3D 智能聊天助手');
   createTrayMenu();
-  tray.on('double-click', () => { mainWindow.show(); mainWindow.focus(); });
+  tray.on('double-click', showMainWindow);
 }
 
 ipcMain.handle('window:get-always-on-top', () => settings.alwaysOnTop);
@@ -200,6 +356,10 @@ app.whenReady().then(async () => {
     errorWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<body style="font-family:sans-serif;padding:28px;background:#0c171b;color:#e8f3f3"><h2>后端启动失败</h2><p>${error.message}</p><p>请关闭程序后重试。</p></body>`)}`);
   }
 });
+
+// 悬浮模式下主窗是隐藏的，此时点 Dock 图标若不处理就毫无反应，
+// 用户会以为程序卡死了。统一走 showMainWindow（它会先退出悬浮模式）。
+app.on('activate', () => showMainWindow());
 
 app.on('window-all-closed', (event) => event.preventDefault());
 app.on('before-quit', () => {
