@@ -11,6 +11,7 @@ const {
   webSearch,
   formatSearchForModel
 } = require('./search');
+const { createMemory, parseRemember } = require('./memory');
 
 const ROOT = path.resolve(__dirname, '..');
 // DATA_DIR 允许用环境变量覆盖。
@@ -22,6 +23,7 @@ const DATA_DIR = process.env.ASSISTANT_DATA_DIR
   : path.join(__dirname, 'data');
 const PORT = Number(process.env.PORT || 3000);
 const recordsFile = path.join(DATA_DIR, 'records.jsonl');
+const memory = createMemory(path.join(DATA_DIR, 'memory.json'));
 const configFile = path.join(DATA_DIR, 'config.json');
 const publicDir = path.join(ROOT, 'public');
 
@@ -159,6 +161,8 @@ function buildSystemPrompt(cfg, extra) {
   const parts = [base];
   if (extra && extra.mood) parts.push(`当前情绪状态：${extra.mood}。`);
   if (extra && typeof extra.bond === 'number') parts.push(`与用户的亲密度：${extra.bond}/100。亲密度越高，说话可以越随意。`);
+  const remembered = memory.promptBlock();
+  if (remembered) parts.push(remembered);
   return parts.join('\n\n');
 }
 
@@ -565,20 +569,44 @@ if (req.method === 'POST' && pathname === '/api/search/debug') {
 
       appendRecord('chat_message', { text, source: input.source === 'voice' ? 'voice' : 'text' });
 
+      // 明确说「记住……」时不走模型。模型会把这种话当成闲聊回一句，
+      // 下次打开其实什么都没留下。
+      const command = parseRemember(text);
+      if (command) {
+        if (command.action === 'add') {
+          const fact = memory.remember(command.text);
+          memory.appendTurn('user', text);
+          const reply = `记住了：${fact}`;
+          memory.appendTurn('assistant', reply);
+          return sendJson(res, 200, { reply, status: 'ok', remembered: fact });
+        }
+        if (command.action === 'forget') {
+          const removed = memory.forget(command.text);
+          const reply = removed ? `忘掉了 ${removed} 条和「${command.text}」有关的记忆` : '没有找到对应的记忆';
+          return sendJson(res, 200, { reply, status: 'ok' });
+        }
+        const facts = memory.facts();
+        const reply = facts.length
+          ? `我记得这些：\n${facts.map((item) => `- ${item.text}`).join('\n')}`
+          : '还没有你让我记住的事。直接说「记住：你的名字是……」就行。';
+        return sendJson(res, 200, { reply, status: 'ok' });
+      }
+
       const cfg = readConfig();
       const configured = Boolean(cfg.apiKey && cfg.model && cfg.baseUrl);
 
       // 没配置模型时不要报错 —— 第一次打开的人还没填过任何东西，
       // 直接给一条引导，比甩一个红色错误友好得多。
       if (!configured) {
-        return sendJson(res, 200, {
-          reply: '我还没有接上大脑。点右上角的设置，填一下接口地址、API Key 和模型名称，我就能真正回答你了。',
-          status: 'unconfigured'
-        });
+        const reply = '我还没有接上大脑。点右上角的设置，填一下接口地址、API Key 和模型名称，我就能真正回答你了。';
+        memory.appendTurn('user', text);
+        memory.appendTurn('assistant', reply);
+        return sendJson(res, 200, { reply, status: 'unconfigured' });
       }
 
-      // 历史对话（最近 20 条），保持多轮上下文
-      const history = Array.isArray(input.history) ? input.history.slice(-20) : [];
+      // 页面还开着时用它传来的最近对话；重新打开后页面是空的，改用本机记住的。
+      const live = Array.isArray(input.history) ? input.history.slice(-20) : [];
+      const history = live.length ? live : memory.recentTurns(16);
       const messages = [{ role: 'system', content: buildSystemPrompt(cfg, { mood: input.mood, bond: input.bond }) }];
       for (const h of history) {
         if (!h || !h.role || !h.content) continue;
@@ -586,12 +614,14 @@ if (req.method === 'POST' && pathname === '/api/search/debug') {
         messages.push({ role: h.role, content: String(h.content).slice(0, 4000) });
       }
       messages.push({ role: 'user', content: text });
+      memory.appendTurn('user', text);
 
       const started = Date.now();
       // enableTools 只有在搜索真的可用时才为 true，
       // 没配搜索的用户请求体和以前一模一样（不带 tools 字段）
       const toolsOn = searchReady(cfg);
       const result = await callModel(cfg, messages, { enableTools: toolsOn });
+      memory.appendTurn('assistant', result.content);
       appendRecord('chat_reply', {
         text: result.content.slice(0, 2000),
         model: result.model,
@@ -611,6 +641,10 @@ if (req.method === 'POST' && pathname === '/api/search/debug') {
     } catch (error) {
       return sendJson(res, 502, { error: error.message });
     }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/memory') {
+    return sendJson(res, 200, { turns: memory.recentTurns(24), facts: memory.facts() });
   }
 
   if (req.method === 'GET' && pathname === '/api/records') {

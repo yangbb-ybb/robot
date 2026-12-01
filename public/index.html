@@ -358,7 +358,7 @@
           </button>
         </div>
       </header>
-      <div id="messages" class="messages"><div class="message assistant">你好，我是你的 3D 智能助手。你可以输入一个想法，我会先接收并记录。</div></div>
+      <div id="messages" class="messages"></div>
       <form id="composer" class="composer">
         <textarea id="input" placeholder="例如：帮我设计一个个人主页"></textarea>
         <div class="actions">
@@ -2204,6 +2204,29 @@
     /* 启动时同步一次配置状态。
        目的是让底部那行小字说实话 —— 没接模型时显示"模型未配置"，
        而不是一直挂着"后端已连接"，用户会以为能聊。 */
+    // 重新打开时把上次的对话画回来。欢迎语只在真的没有历史时出现，
+    // 否则每次打开都像第一次见面。
+    const restoreMemory = async () => {
+      try {
+        const res = await fetch('/api/memory');
+        const data = await res.json();
+        const turns = Array.isArray(data.turns) ? data.turns : [];
+        if (!turns.length) {
+          add('你好，我是你的 3D 智能助手。你可以输入一个想法，我会先接收并记录。', 'assistant');
+          return;
+        }
+        for (const turn of turns.slice(-16)) {
+          if (turn.role !== 'user' && turn.role !== 'assistant') continue;
+          add(String(turn.content || ''), turn.role);
+        }
+        const facts = Array.isArray(data.facts) ? data.facts : [];
+        if (facts.length) add(`我还记得 ${facts.length} 件你让我记住的事。`, 'log');
+      } catch {
+        add('你好，我是你的 3D 智能助手。你可以输入一个想法，我会先接收并记录。', 'assistant');
+      }
+    };
+    restoreMemory();
+
     (async () => {
       try {
         const res = await fetch('/api/health');
