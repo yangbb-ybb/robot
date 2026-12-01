@@ -326,6 +326,43 @@ function startBackend() {
   });
 }
 
+// ============================================================
+// 后端看门狗
+//
+// 原来 startBackend() 只在启动时跑一次。后端一旦退出（崩溃、被外部 kill、
+// 端口被占），前端页面就永久 `Failed to fetch` —— 因为页面是普通的
+// http://127.0.0.1:3000，没有重连逻辑，只能重启整个应用才能恢复。
+// 实测踩到过：调试时从外部 kill 掉 3000 端口，用户的聊天窗口就此失联。
+//
+// 现在监听子进程退出，自动重启。限制连续重启次数，避免端口被别的程序
+// 长期占用时变成无限重启风暴。
+// ============================================================
+let backendRestarts = 0;
+const MAX_BACKEND_RESTARTS = 5;
+
+function watchBackend() {
+  if (!serverProcess) return;
+  serverProcess.once('exit', (code, signal) => {
+    if (app.isQuitting) return;
+    backendRestarts += 1;
+    if (backendRestarts > MAX_BACKEND_RESTARTS) {
+      console.error(`[backend] 已重启 ${MAX_BACKEND_RESTARTS} 次仍退出，停止重试（code=${code}, signal=${signal}）`);
+      return;
+    }
+    console.error(`[backend] 意外退出（code=${code}, signal=${signal}），1 秒后重启（第 ${backendRestarts} 次）`);
+    setTimeout(() => {
+      if (app.isQuitting) return;
+      startBackend()
+        .then(() => {
+          watchBackend();
+          // 后端回来后让页面自己刷新一次，否则页面还停在断连状态
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
+        })
+        .catch((error) => console.error('[backend] 重启失败:', error.message));
+    }, 1000);
+  });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -415,6 +452,7 @@ app.whenReady().then(async () => {
   loadSettings();
   try {
     await startBackend();
+    watchBackend();
     createWindow();
     createTray();
   } catch (error) {

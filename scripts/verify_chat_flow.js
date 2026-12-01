@@ -58,8 +58,15 @@ app.whenReady().then(async () => {
     document.querySelector('#cfgApiKey').value = 'sk-good-key-123';
   })()`);
   await js(`document.querySelector('#saveConfig').click()`);
-  await sleep(1400);
-  check('保存后设置页已关闭', (await js(`document.querySelector('#settingsPage').classList.contains('open')`)) === false);
+  // 等设置页自己关，不要盲等固定毫秒 —— 保存后有一次回填渲染，
+  // 固定 sleep 会让这条断言时通过时不通过。
+  let closed = false;
+  for (let i = 0; i < 40; i++) {
+    closed = await js(`!document.querySelector('#settingsPage').classList.contains('open')`);
+    if (closed) break;
+    await sleep(100);
+  }
+  check('保存后设置页已关闭', closed);
 
   console.log('\n=== 4. 再发一条，走真实模型 ===');
   await send(js, '你好，正式介绍一下自己');

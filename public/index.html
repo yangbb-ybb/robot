@@ -82,18 +82,21 @@
 
     .chat { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid #363c46; background: #15191f; }
 
-    /* 头部：标题区吃掉剩余宽度，按钮组固定不换行。
-       旧写法是行内 style 的 flex + 长文本按钮，窗口一窄"悬浮机器人"就折成两行。 */
-    .chat-head { flex: 0 0 auto; padding: 20px 20px 15px; border-bottom: 1px solid #363c46; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    /* 头部：改成上下两行。
+       原先是一行 space-between（标题左、按钮右），加模型徽标后总宽 465px
+       超过 chat 最窄 440px，标题被压成"智能聊/天助手"竖排 —— 而且
+       space-between 下 scrollWidth 不会增长，用溢出检测根本测不出来。
+       现在第一行标题（独占整行），第二行徽标+按钮，天然不会互相挤压。 */
+    .chat-head { flex: 0 0 auto; padding: 18px 18px 14px; border-bottom: 1px solid #363c46; display: flex; flex-direction: column; gap: 11px; }
     .chat-head .head-text { min-width: 0; }
-    .chat-head h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: .01em; }
+    .chat-head h1 { margin: 0 0 5px; font-size: 19px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
     .chat-head p { margin: 0; color: #8b95a3; font-size: 12.5px; line-height: 1.5; }
 
     /* 当前模型名徽标。
        放在 head-actions 最左侧，比齿轮更靠前 —— 它是"信息"不是"操作"，
        但点一下也能进设置。文字过长时省略号截断，最多 15 字符宽度，
        避免 deepseek-reasoner 这种长名字把按钮挤到换行。 */
-    .model-badge { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: 150px; border: 1px solid rgba(255, 255, 255, .08); border-radius: 999px; background: rgba(255, 255, 255, .03); color: #8b95a3; font-size: 11.5px; line-height: 1; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
+    .model-badge { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: 132px; flex: 0 1 auto; min-width: 0; border: 1px solid rgba(255, 255, 255, .08); border-radius: 999px; background: rgba(255, 255, 255, .03); color: #8b95a3; font-size: 11.5px; line-height: 1; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
     .model-badge[hidden] { display: none; }
     .model-badge .mb-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: currentColor; opacity: .5; }
     .model-badge .mb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -103,7 +106,7 @@
 
     /* 图标按钮：width 由内容决定但文字不随状态变，圆点始终占位，
        所以切换"开/关"时按钮宽度不会跳动（原来 +12px 的抖动很难看）。 */
-    .head-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+    .head-actions { display: flex; gap: 6px; flex: 0 0 auto; align-items: center; min-width: 0; }
     .icon-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .10); border-radius: 999px; background: rgba(255, 255, 255, .045); color: #98a2b0; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
     .icon-btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
     .icon-btn .lbl { min-width: 24px; text-align: left; }
