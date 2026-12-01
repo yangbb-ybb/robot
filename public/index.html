@@ -638,6 +638,20 @@
     let model = null, mixer = null, headBone = null, clips = {}, skeletonMeshes = [];
     let sitting = false;
     let baseAction = null, currentAction = null;
+    const COMPACT_MAX_WIDTH = 560;
+    let explicitNormal = false;
+    let controls = null;
+    let root = null;
+    const bounce = (strength = 1) => {
+      const t0 = performance.now();
+      const hop = (now) => {
+        const t = (now - t0) / 420;
+        if (t >= 1) { root.position.y = 0; return; }
+        root.position.y = Math.sin(t * Math.PI) * 0.035 * strength;
+        requestAnimationFrame(hop);
+      };
+      requestAnimationFrame(hop);
+    };
     let renderer = null;
     // 动作函数定义在下面的 try 里。try 失败时它们不存在，
     // 聊天按钮不能因此报错，所以只往这个对象里登记成功创建的函数。
@@ -683,7 +697,7 @@
     rimLight.position.set(-0.8, 2.0, -2.4);
     scene.add(rimLight);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
+    controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0.80, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
@@ -693,7 +707,7 @@
     controls.maxPolarAngle = 1.85;
     controls.rotateSpeed = 0.9;
 
-    const root = new THREE.Group();
+    root = new THREE.Group();
     scene.add(root);
 
     // 朝向层。默认【不转】，模型朝哪就朝哪。
@@ -764,7 +778,6 @@
     // 所以这里做一层兜底：万一 IPC 迟到，宽度也能把样式掰正。
     // 主动路径仍然是点击时先切 class（见下面的 mode 点击处理），
     // 那条路径不依赖任何事件时序，才是真正消掉中间态的地方。
-    const COMPACT_MAX_WIDTH = 560;
 
     // 把 <head> 里那段同步判断（compact-boot）落到 body 上。
     // 那段负责"第一帧别画深色"，这里负责"JS 起来后走正常路径"。
@@ -807,7 +820,6 @@
     //   explicitNormal = true  表示用户已明确要求回完整窗口；
     //   其余情况（未表态、或要求悬浮）都允许按宽度补 compact。
     // 这样启动即窄能补、缩过去能补、点了还原不会被顶掉，三条都对。
-    let explicitNormal = false;
     const checkWidth = () => {
       const width = window.innerWidth;
       // 宽度回到完整窗口尺寸：意图标记立刻失效，下次缩小照常补。
@@ -1095,16 +1107,7 @@
       }
     };
 
-    const bounce = (strength = 1) => {
-      const t0 = performance.now();
-      const hop = (now) => {
-        const t = (now - t0) / 420;
-        if (t >= 1) { root.position.y = 0; return; }
-        root.position.y = Math.sin(t * Math.PI) * 0.035 * strength;
-        requestAnimationFrame(hop);
-      };
-      requestAnimationFrame(hop);
-    };
+
 
     const nod = () => { if (!playAction('Nod')) bounce(0.8); };
     const shake = () => { if (!playAction('Shake')) bounce(0.5); };
@@ -1200,7 +1203,7 @@
       controls.update();
       if (renderer) renderer.render(scene, camera);
     };
-    Object.assign(poses, { wave, waveLeft, shake, thinkPose, happyPose, speakMouth, playAction });
+    Object.assign(poses, { wave, waveLeft, shake, nod, thinkPose, happyPose, speakMouth, playAction, setExpression, clearExpression, resolveClip, resize });
     render();
     } catch (error) {
       console.warn('3D 场景初始化失败，聊天和设置仍然可用：', error && error.message);
@@ -1209,7 +1212,7 @@
 
     function applyMoodFace(mood) {
       if (!faceMesh) return;
-      clearExpression();
+      pose('clearExpression');
       const map = {
         happy: { Joy: 0.85 },
         shy: { Joy: 0.5, Fun: 0.3 },
@@ -1221,7 +1224,7 @@
         idle: {},
       };
       const preset = map[mood] || map.idle;
-      for (const k in preset) setExpression(k, preset[k]);
+      for (const k in preset) pose('setExpression', k, preset[k]);
     }
 
     /* ---------- 互动反馈 ---------- */
@@ -1283,7 +1286,7 @@
       state.lastActive = Date.now();
       pose('wakeUp');
       setMood('shy', 2600);
-      playAction('Pat') || nod();
+      pose('playAction', 'Pat') || pose('nod');
       showBubble(pick(PAT_LINES));
       updateBond(4);
       add('她被摸头了，看起来有点高兴。', 'log');
@@ -1317,9 +1320,9 @@
       state.lastActive = Date.now();
       pose('wakeUp');
       setMood('happy', 3200);
-      setExpression('Joy', 1);
-      setExpression('Fun', 0.45);
-      playAction('IdleBreath');
+      pose('setExpression', 'Joy', 1);
+      pose('setExpression', 'Fun', 0.45);
+      pose('playAction', 'IdleBreath');
       showBubble(pick(['嗯，这样笑可以吗？', '嘿——被你看到啦。', '开心的时候就想笑。']));
       updateBond(3);
       add('她弯起眼睛笑了一下。', 'log');
@@ -1331,7 +1334,7 @@
       if (state.busy) return;
       state.lastActive = Date.now();
       pose('wakeUp');
-      const key = resolveClip('Sit');
+      const key = poses.resolveClip ? poses.resolveClip('Sit') : null;
       if (!key) {
         setMood('annoyed', 1600);
         showBubble('这个模型还没有坐下的动作。');
@@ -1643,7 +1646,7 @@
       applyCameraLayout(compact);
       // 等窗口尺寸和 CSS 完成一轮布局后再同步 renderer，避免 UI 与模型错一拍。
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        resize();
+        pose('resize');
         controls.update();
       }));
     };
@@ -2333,8 +2336,8 @@
     window.__assistantDebug = {
       clips: () => Object.keys(clips),
       playing: () => (currentAction ? currentAction.getClip().name : null),
-      playAction: (name) => playAction(name),
-      resolveClip: (name) => resolveClip(name),
+      playAction: (name) => pose('playAction', name),
+      resolveClip: (name) => (poses.resolveClip ? poses.resolveClip(name) : null),
       expressions: () => (faceMesh ? Object.keys(faceIndex) : []),
       faceValues: () => {
         if (!faceMesh) return {};
@@ -2345,7 +2348,7 @@
         }
         return out;
       },
-      setExpression: (name, v) => setExpression(name, v),
+      setExpression: (name, v) => pose('setExpression', name, v),
       smile: () => smile(), sit: () => toggleSit(),
       speakMouth: (ms) => pose('speakMouth', ms),
       handAt: (x, y) => handAt(x, y), handScreen: () => handScreen(),
