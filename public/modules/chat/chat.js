@@ -1,8 +1,8 @@
 import {
   state, setMood, showBubble, updateBond, pose, statusEl,
   greet, pat, smile, toggleSit, rest, MOOD_LABEL, setSpin
-} from './scene.js';
-import { settingsApi } from './settings.js';
+} from '../stage/stage.js';
+import { settingsApi } from '../settings/settings.js';
 
 const messages = document.querySelector('#messages');
 const input = document.querySelector('#input');

@@ -1,0 +1,71 @@
+<section class="chat">
+      <header class="chat-head">
+        <div class="head-text">
+          <h1>智能聊天助手</h1>
+          <p>把想法告诉我，我会先记录并准备拆解。</p>
+        </div>
+        <div class="head-actions">
+          <!-- 当前模型名。人设里刻意不写模型名（保持人设纯净、可手改），
+               但用户有权随时知道自己在跟什么模型说话 —— 所以把事实放在
+               界面上，而不是塞进人设。点一下直接进设置页换模型。 -->
+          <button id="modelBadge" class="model-badge" type="button" title="当前接入的模型 · 点击修改" hidden>
+            <span class="mb-dot" aria-hidden="true"></span>
+            <span class="mb-name" id="modelBadgeName"></span>
+          </button>
+          <button id="chatOnly" class="icon-btn" type="button" aria-pressed="false" title="收起左侧机器人，只留聊天">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span class="lbl">纯聊</span>
+            <i class="dot" aria-hidden="true"></i>
+          </button>
+          <button id="mode" class="icon-btn" type="button" aria-pressed="false" title="切换到桌面角落的悬浮机器人模式">
+            <!-- 画中画图标：语义直接对应"缩小成角落悬浮窗" -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/>
+              <rect x="12" y="13" width="9" height="7" rx="2"/>
+            </svg>
+            <span class="lbl" id="modeLabel">悬浮</span>
+            <i class="dot" aria-hidden="true"></i>
+          </button>
+          <button id="pin" class="icon-btn" type="button" aria-pressed="false" title="让窗口始终显示在最前面">
+            <!-- 图钉（lucide pin）：比自绘的"箭头+横线"在小尺寸下可辨识得多 -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5"/>
+              <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z"/>
+            </svg>
+            <span class="lbl">置顶</span>
+            <i class="dot" aria-hidden="true"></i>
+          </button>
+          <!-- 设置入口：只放齿轮图标。三个按钮里只有它不需要状态指示，
+               做成纯图标钮能让 head-actions 在 340px 窄窗里也不换行。 -->
+          <button id="openSettings" class="icon-btn icon-only" type="button" title="模型设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+      <div id="messages" class="messages"></div>
+      <form id="composer" class="composer">
+        <textarea id="input" placeholder="例如：帮我设计一个个人主页"></textarea>
+        <div class="actions">
+          <span id="status" class="status">后端已连接 · 语音功能待接入</span>
+          <span class="tools">
+            <button id="voice" class="tool-btn" type="button" title="语音输入（接口已预留）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
+              </svg>
+              语音
+            </button>
+            <button class="send-btn" type="submit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 12h14"/><path d="M13 6l6 6-6 6"/>
+              </svg>
+              发送
+            </button>
+          </span>
+        </div>
+      </form>
+    </section>

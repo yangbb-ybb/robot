@@ -348,6 +348,20 @@ async function callModel(cfg, messages, opts = {}) {
   }
 }
 
+function serveIndex(res) {
+  const file = path.join(publicDir, 'index.html');
+  const partial = (name) => fs.readFileSync(path.join(publicDir, 'modules', name), 'utf8');
+  const html = fs.readFileSync(file, 'utf8')
+    .replace('<!-- partial:stage -->', partial('stage/stage.html').trim())
+    .replace('<!-- partial:chat -->', partial('chat/chat.html').trim())
+    .replace('<!-- partial:settings -->', partial('settings/settings.html').trim());
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-cache, must-revalidate'
+  });
+  res.end(html);
+}
+
 function serveStatic(req, res) {
   let requested;
   try {
@@ -356,6 +370,7 @@ function serveStatic(req, res) {
     return sendJson(res, 400, { error: '资源路径不正确' });
   }
   if (requested === '/') requested = '/index.html';
+  if (requested === '/index.html') return serveIndex(res);
   const target = path.resolve(publicDir, '.' + requested);
   const relative = path.relative(publicDir, target);
   if (relative.startsWith('..') || path.isAbsolute(relative)) return sendJson(res, 403, { error: '禁止访问' });

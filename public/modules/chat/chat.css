@@ -1,0 +1,89 @@
+.chat { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid #363c46; background: #15191f; }
+
+/* 头部：改成上下两行。
+   原先是一行 space-between（标题左、按钮右），加模型徽标后总宽 465px
+   超过 chat 最窄 440px，标题被压成"智能聊/天助手"竖排 —— 而且
+   space-between 下 scrollWidth 不会增长，用溢出检测根本测不出来。
+   现在第一行标题（独占整行），第二行徽标+按钮，天然不会互相挤压。 */
+.chat-head { flex: 0 0 auto; padding: 18px 18px 14px; border-bottom: 1px solid #363c46; display: flex; flex-direction: column; gap: 11px; }
+.chat-head .head-text { min-width: 0; }
+.chat-head h1 { margin: 0 0 5px; font-size: 19px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
+.chat-head p { margin: 0; color: #8b95a3; font-size: 12.5px; line-height: 1.5; }
+
+/* 当前模型名徽标。
+   放在 head-actions 最左侧，比齿轮更靠前 —— 它是"信息"不是"操作"，
+   但点一下也能进设置。文字过长时省略号截断，最多 15 字符宽度，
+   避免 deepseek-reasoner 这种长名字把按钮挤到换行。 */
+.model-badge { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: 132px; flex: 0 1 auto; min-width: 0; border: 1px solid rgba(255, 255, 255, .08); border-radius: 999px; background: rgba(255, 255, 255, .03); color: #8b95a3; font-size: 11.5px; line-height: 1; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
+.model-badge[hidden] { display: none; }
+.model-badge .mb-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: currentColor; opacity: .5; }
+.model-badge .mb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-badge:hover { color: #dfe5ec; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .16); }
+.model-badge.live { color: #7ec8a2; }
+.model-badge.live .mb-dot { opacity: 1; box-shadow: 0 0 6px rgba(126, 200, 162, .75); }
+
+/* 图标按钮：width 由内容决定但文字不随状态变，圆点始终占位，
+   所以切换"开/关"时按钮宽度不会跳动（原来 +12px 的抖动很难看）。 */
+.head-actions { display: flex; gap: 6px; flex: 0 0 auto; align-items: center; min-width: 0; }
+.icon-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .10); border-radius: 999px; background: rgba(255, 255, 255, .045); color: #98a2b0; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
+.icon-btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.icon-btn .lbl { min-width: 24px; text-align: left; }
+.icon-btn .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .4; transition: opacity .16s ease, background .16s ease, box-shadow .16s ease; }
+.icon-btn:hover { background: rgba(255, 255, 255, .09); color: #dfe5ec; border-color: rgba(255, 255, 255, .18); }
+.icon-btn[aria-pressed="true"] { color: #e6eef8; background: rgba(148, 178, 216, .16); border-color: rgba(148, 178, 216, .36); }
+.icon-btn[aria-pressed="true"] .dot { opacity: 1; background: #7ec8a2; box-shadow: 0 0 6px rgba(126, 200, 162, .8); }
+
+/* 消息区：用 gap 控制间距，不再靠 margin-bottom（最后一条会多出一截空白） */
+.messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px 20px 12px; display: flex; flex-direction: column; gap: 9px; }
+.messages::-webkit-scrollbar { width: 8px; }
+.messages::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 999px; }
+.messages::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .2); }
+.message { max-width: 90%; white-space: pre-wrap; line-height: 1.62; padding: 11px 13px; border-radius: 13px; margin: 0; font-size: 14px; }
+.assistant { background: #252b34; color: #e5e9ef; border-top-left-radius: 5px; }
+.user { margin-left: auto; background: #3a4655; color: #f4f6f8; border-top-right-radius: 5px; }
+.pending { color: #9aa3af; font-style: italic; }
+
+/* 动作叙述（"她抬起手朝你挥了挥"）不是对话，不该跟对话抢视觉权重。
+   做成左侧竖线的小字旁注：一眼能看出是"发生了什么"，而不是"她说了什么"。 */
+.message.log { max-width: 100%; padding: 0 0 0 11px; background: none; border: 0; border-left: 2px solid rgba(255, 255, 255, .10); border-radius: 0; color: #6f7a89; font-size: 12.5px; line-height: 1.55; }
+
+.composer { flex: 0 0 auto; padding: 12px 16px 14px; border-top: 1px solid #363c46; }
+textarea { width: 100%; min-height: 68px; resize: vertical; border: 1px solid #414b58; border-radius: 12px; background: #101419; color: #eef1f5; padding: 11px 12px; font: inherit; font-size: 13.5px; line-height: 1.55; outline: none; transition: border-color .16s ease, box-shadow .16s ease; }
+textarea::placeholder { color: #67717f; }
+textarea:focus { border-color: rgba(150, 178, 212, .55); box-shadow: 0 0 0 3px rgba(120, 150, 190, .10); }
+.actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 9px; }
+.actions .tools { display: flex; gap: 6px; flex: 0 0 auto; }
+button { border: 1px solid #566272; border-radius: 8px; background: #252c35; color: #e8ecf1; padding: 9px 13px; cursor: pointer; font: inherit; }
+button:hover { background: #313a46; }
+button.primary { background: #566476; border-color: #7d8a9b; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.status { color: #8b95a3; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 输入区小工具按钮：比普通 button 矮一档，和发送键拉开主次 */
+.tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; color: #a3adba; background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .10); }
+.tool-btn svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.tool-btn:hover { color: #dfe5ec; background: rgba(255, 255, 255, .085); border-color: rgba(255, 255, 255, .18); }
+.send-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 15px; border-radius: 9px; font-size: 13px; font-weight: 500; background: #4a586b; border-color: #6d7d92; color: #f4f7fa; }
+.send-btn svg { width: 14px; height: 14px; }
+.send-btn:hover { background: #55647a; border-color: #8091a8; }
+.send-btn:active { background: #414e60; }
+
+/* 纯聊天：窗口仍是普通窗口，只是不展示左侧机器人。 */
+body.chat-only .app { grid-template-columns: minmax(0, 1fr); }
+body.chat-only .stage { display: none; }
+body.chat-only .chat { border-left: 0; }
+
+/* 机器人悬浮模式：保持完全透明，只留下角色和顶部栏 */
+body.compact, body.compact .app { background: transparent; }
+body.compact { background: transparent; overflow: hidden; }
+body:not(.compact) { background: #11151a; }
+body.compact .app { height: 100vh; display: block; background: transparent; overflow: hidden; border-radius: 0; }
+body.compact .stage { height: 100vh; min-height: 0; padding-top: 36px; background: transparent; }
+body.compact .stage-body { flex: 1 1 auto; min-height: 0; }
+body.compact .brand, body.compact .stage-tip, body.compact .chat, body.compact .mood-ring { display: none; }
+body.compact .bubble { top: 8px; background: rgba(26, 30, 36, .85); }
+body.compact .window-bar { display: flex !important; position: fixed; inset: 0 0 auto; z-index: 99999; width: 100%; height: 36px; padding-left: 76px; background: transparent !important; border-bottom: 0; color: rgba(255, 255, 255, .92); text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
+
+/* 只放图标的圆钮。设置入口挤在"悬浮/置顶"旁边，带文字会把
+   chat 头挤到换行（chat 最窄 340px，两个带字的按钮已经占掉 160px）。 */
+.icon-btn.icon-only { width: 30px; padding: 0; justify-content: center; gap: 0; }

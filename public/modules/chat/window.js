@@ -1,7 +1,7 @@
 import {
   pin, mode, pose, controls,
   COMPACT_MAX_WIDTH, applyCameraLayout, markExplicitNormal
-} from './scene.js';
+} from '../stage/stage.js';
 
 export function bindWindow() {
 // 按钮状态不靠文字长度变化来表达（"置顶：关"→"置顶：开"会让按钮宽度跳），

@@ -1,0 +1,157 @@
+<section class="settings-page" id="settingsPage" aria-hidden="true">
+    <div class="settings-top">
+      <button id="settingsBack" class="icon-btn icon-only back-btn" type="button" title="返回设置" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 6 9 12l6 6"/>
+        </svg>
+      </button>
+      <h2 id="settingsTitle">设置</h2>
+      <span class="spacer"></span>
+      <button id="closeSettings" class="icon-btn icon-only" type="button" title="返回聊天">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="settings-body">
+      <div class="settings-inner">
+        <div class="settings-view active" id="settingsMenu" data-title="设置">
+          <div class="menu-list">
+            <button id="openModelConfig" class="menu-item" type="button">
+              <span><strong>模型配置</strong><span>接口、API Key、人设和联网搜索</span></span>
+              <i class="chev" aria-hidden="true">›</i>
+            </button>
+            <button id="openAbilityPool" class="menu-item" type="button">
+              <span><strong>功能池</strong><span>它自己学会并活下来的能力</span></span>
+              <i class="chev" aria-hidden="true">›</i>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-view" id="modelConfig" data-title="模型配置">
+        <div class="card">
+          <h3 class="card-title">接入方式</h3>
+          <p class="card-desc">支持任何兼容 OpenAI 接口的服务。下面选一个常用预设，地址会自动填好，你只要补 Key。</p>
+          <div class="chips" id="presetChips">
+            <button class="chip" type="button" data-preset="openai" aria-pressed="false">OpenAI</button>
+            <button class="chip" type="button" data-preset="deepseek" aria-pressed="false">DeepSeek</button>
+            <button class="chip" type="button" data-preset="moonshot" aria-pressed="false">月之暗面</button>
+            <button class="chip" type="button" data-preset="dashscope" aria-pressed="false">通义千问</button>
+            <button class="chip" type="button" data-preset="zhipu" aria-pressed="false">智谱 GLM</button>
+            <button class="chip" type="button" data-preset="ollama" aria-pressed="false">本地 Ollama</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">连接信息</h3>
+          <div class="field">
+            <label for="cfgBaseUrl">接口地址</label>
+            <input id="cfgBaseUrl" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1">
+            <span class="hint">填到 <code>/v1</code> 就行，也可以贴完整的 <code>/v1/chat/completions</code>，两种都会自动补全。</span>
+          </div>
+          <div class="field">
+            <label for="cfgApiKey">API Key</label>
+            <input id="cfgApiKey" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-...">
+            <span class="hint" id="keyHint">Key 只存在这台电脑上，页面永远读不到明文。</span>
+          </div>
+          <div class="field">
+            <label for="cfgModel">模型名称</label>
+            <input id="cfgModel" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="gpt-4o-mini">
+            <span class="hint">必须和服务商的模型 ID 完全一致，比如 <code>deepseek-chat</code>、<code>qwen-plus</code>。</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">她是谁</h3>
+          <p class="card-desc">这段会作为系统提示词，决定她说话的语气和边界。留空就用默认的小汐人设。</p>
+          <div class="field">
+            <label for="cfgPersona">人设</label>
+            <textarea id="cfgPersona" class="input" spellcheck="false" placeholder="留空则使用默认的小汐人设"></textarea>
+            <div class="persona-tools">
+              <button id="fillDefaultPersona" class="link-btn" type="button">填入默认人设</button>
+              <span class="hint" id="personaState">当前使用默认人设</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="cfgTemp">Temperature</label>
+            <div class="range-row">
+              <input id="cfgTemp" type="range" min="0" max="2" step="0.1" value="0.8">
+              <span class="val" id="cfgTempVal">0.8</span>
+            </div>
+            <span class="hint">越低越稳定克制，越高越发散。日常聊天 0.7–0.9 比较自然。</span>
+          </div>
+        </div>
+      <div class="card">
+          <h3 class="card-title">联网搜索</h3>
+          <p class="card-desc">开启后，她遇到需要实时信息的问题（行情、新闻、天气）会自己联网查，不需要你手动喂数据。闲聊和写代码这类问题不会触发搜索，不会拖慢速度。</p>
+
+          <div class="field">
+            <label class="switch-row" for="cfgSearchEnabled">
+              <span>
+                <span class="switch-label">启用联网搜索</span>
+                <span class="switch-hint" id="searchStateText">关闭时她的知识只有训练数据</span>
+              </span>
+              <span class="switch"><input id="cfgSearchEnabled" type="checkbox"><i aria-hidden="true"></i></span>
+            </label>
+          </div>
+
+          <div id="searchFields" hidden>
+            <div class="field">
+              <label for="cfgSearchProvider">搜索服务商</label>
+              <select id="cfgSearchProvider" class="input">
+                <option value="mock">本地模拟（测试用，不联网）</option>
+                <option value="tavily">Tavily</option>
+                <option value="serper">Serper (Google)</option>
+                <option value="bocha">博查 Bocha</option>
+              </select>
+              <span class="hint" id="providerHint"></span>
+            </div>
+
+            <div class="field" id="searchKeyField">
+              <label for="cfgSearchKey">搜索 API Key</label>
+              <input id="cfgSearchKey" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="">
+              <span class="hint" id="searchKeyHint">搜索服务的 Key 和对话模型的 Key 是两回事，需要单独申请。</span>
+            </div>
+
+            <div class="field" id="searchBaseField">
+              <label for="cfgSearchBase">接口地址（可选）</label>
+              <input id="cfgSearchBase" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="留空使用服务商默认地址">
+              <span class="hint">国内访问不畅时可以填自己的代理地址。</span>
+            </div>
+
+            <div class="persona-tools">
+              <button id="testSearch" class="link-btn" type="button">测试搜索</button>
+              <span class="hint" id="searchTestState"></span>
+            </div>
+
+            <!-- 搜索调试：直接看后端搜回了什么，不经过模型。
+                 用来分辨"搜到的内容就不对"和"模型读懂了但表达不同"。 -->
+            <div class="debug-box">
+              <div class="debug-row">
+                <input id="debugQuery" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="输入关键词，看后端原始搜索结果">
+                <button id="debugSearch" class="btn-line ghost" type="button">查一下</button>
+              </div>
+              <div id="debugState" class="hint"></div>
+              <div id="debugOut" class="debug-out"></div>
+            </div>
+          </div>
+        </div>
+        </div>
+
+        <div class="settings-view" id="abilityPool" data-title="功能池">
+          <div class="card">
+            <h3 class="card-title">当前能力</h3>
+            <p class="card-desc">这里只放它进化后留下的技能。聊天、3D 模型和记忆是原有能力，不在这里重复列出。</p>
+            <p class="pool-empty">还没有进化出新能力。以后它学会一件能用的事，就会出现在这里；失败的不会留下。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-foot" id="settingsFoot">
+      <span class="foot-note" id="settingsNote">填好后点「测试连接」确认能通，再保存。</span>
+      <button id="testConfig" class="btn-line ghost" type="button">测试连接</button>
+      <button id="saveConfig" class="btn-line primary" type="button">保存</button>
+    </div>
+  </section>

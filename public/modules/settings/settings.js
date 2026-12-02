@@ -1,4 +1,4 @@
-import { statusEl } from './scene.js';
+import { statusEl } from '../stage/stage.js';
 
 export const settingsApi = {};
 

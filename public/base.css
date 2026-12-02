@@ -1,0 +1,16 @@
+:root { color-scheme: dark; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: transparent; color: #eef1f5; }
+* { box-sizing: border-box; }
+/* HTML 的 hidden 属性只是给浏览器的一条"建议"，本质是 display:none，
+   但优先级最低。只要元素自己带了 display:flex / display:grid（比如 .field），
+   就会把 hidden 完全覆盖掉 —— 元素设了 hidden 却照样显示。
+   这次就踩到了：mock 模式该隐藏的 Key 字段仍然可见，
+   而断言查的是 el.hidden（JS 属性，值为 true）所以报了通过。
+   这条规则让 hidden 真正生效，别再靠 display 值碰运气。 */
+[hidden] { display: none !important; }
+html, body { min-height: 100%; }
+body { margin: 0; min-height: 100vh; overflow: hidden; background: #11151a; }
+.app { height: 100vh; min-height: 0; display: grid; grid-template-rows: 36px minmax(0, 1fr); grid-template-columns: minmax(280px, 1fr) minmax(340px, 440px); overflow: hidden; background: #11151a; border-radius: 14px; }
+.window-bar { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 14px 0 76px; color: #8f99a8; background: #171b21; border-bottom: 1px solid #363c46; -webkit-app-region: drag; user-select: none; font-size: 12px; letter-spacing: .04em; min-height: 36px; }
+.window-title { opacity: .9; }
+
+@media (max-width: 760px) { body { overflow: auto; } .app { height: auto; min-height: 100vh; display: flex; flex-direction: column; overflow: visible; } .stage { min-height: 48vh; } #viewport { min-height: 300px; } .chat { min-height: 52vh; height: 52vh; border-left: 0; border-top: 1px solid #363c46; } }

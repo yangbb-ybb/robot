@@ -2,10 +2,10 @@ import {
   THREE, scene, camera, viewport,
   pose, poses, live,
   handAt, handScreen, pickModel, smile, toggleSit
-} from './scene.js';
-import './settings.js';
-import { bindChat, restoreMemory } from './chat.js';
-import { bindWindow } from './window.js';
+} from './modules/stage/stage.js';
+import './modules/settings/settings.js';
+import { bindChat, restoreMemory } from './modules/chat/chat.js';
+import { bindWindow } from './modules/chat/window.js';
 
 bindWindow();
 bindChat();
