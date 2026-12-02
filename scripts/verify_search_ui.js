@@ -79,6 +79,8 @@ app.whenReady().then(async () => {
   })()`);
   await sleep(400);
   await js(`document.querySelector('#openSettings').click()`);
+  await sleep(300);
+  await js(`document.querySelector('#openModelConfig').click()`);
   await sleep(800);
   const pageOpen = await js(`(() => {
     const p = document.querySelector('#settingsPage');
@@ -219,6 +221,8 @@ app.whenReady().then(async () => {
 
   console.log('\n=== 7c. 设置页调试框能直接看后端原始结果 ===');
   await js(`document.querySelector('#openSettings').click()`);
+  await sleep(300);
+  await js(`document.querySelector('#openModelConfig').click()`);
   await sleep(600);
   await js(`(() => {
     const c = document.querySelector('#cfgSearchEnabled');

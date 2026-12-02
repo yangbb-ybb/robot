@@ -193,6 +193,16 @@
     .settings-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 999px; }
     .settings-body::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .2); }
     .settings-inner { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .settings-view { display: none; min-height: 0; }
+    .settings-view.active { display: contents; }
+    .menu-list { display: flex; flex-direction: column; gap: 10px; }
+    .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 15px; border: 1px solid #2a313a; border-radius: 14px; background: #151a20; color: inherit; text-align: left; cursor: pointer; }
+    .menu-item:hover { border-color: #44505e; background: #1a2129; }
+    .menu-item strong { display: block; font-size: 13.5px; font-weight: 600; color: #e8eef5; }
+    .menu-item span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.5; color: #7d8796; }
+    .menu-item .chev { margin-left: auto; color: #6f7a89; font-size: 18px; }
+    .pool-empty { margin: 0; font-size: 12.5px; line-height: 1.7; color: #7d8796; }
+    .back-btn { width: 30px; }
 
     .card { display: flex; flex-direction: column; gap: 14px; padding: 16px 16px 18px; border: 1px solid #2a313a; border-radius: 14px; background: #151a20; }
     .card .card-title { margin: 0; font-size: 13px; font-weight: 600; color: #dfe5ec; letter-spacing: .02em; }
@@ -390,7 +400,12 @@
        ============================================================ -->
   <section class="settings-page" id="settingsPage" aria-hidden="true">
     <div class="settings-top">
-      <h2>模型设置</h2>
+      <button id="settingsBack" class="icon-btn icon-only back-btn" type="button" title="返回设置" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 6 9 12l6 6"/>
+        </svg>
+      </button>
+      <h2 id="settingsTitle">设置</h2>
       <span class="spacer"></span>
       <button id="closeSettings" class="icon-btn icon-only" type="button" title="返回聊天">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -401,6 +416,20 @@
 
     <div class="settings-body">
       <div class="settings-inner">
+        <div class="settings-view active" id="settingsMenu" data-title="设置">
+          <div class="menu-list">
+            <button id="openModelConfig" class="menu-item" type="button">
+              <span><strong>模型配置</strong><span>接口、API Key、人设和联网搜索</span></span>
+              <i class="chev" aria-hidden="true">›</i>
+            </button>
+            <button id="openAbilityPool" class="menu-item" type="button">
+              <span><strong>功能池</strong><span>它自己学会并活下来的能力</span></span>
+              <i class="chev" aria-hidden="true">›</i>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-view" id="modelConfig" data-title="模型配置">
         <div class="card">
           <h3 class="card-title">接入方式</h3>
           <p class="card-desc">支持任何兼容 OpenAI 接口的服务。下面选一个常用预设，地址会自动填好，你只要补 Key。</p>
@@ -508,10 +537,19 @@
             </div>
           </div>
         </div>
+        </div>
+
+        <div class="settings-view" id="abilityPool" data-title="功能池">
+          <div class="card">
+            <h3 class="card-title">当前能力</h3>
+            <p class="card-desc">这里只放它进化后留下的技能。聊天、3D 模型和记忆是原有能力，不在这里重复列出。</p>
+            <p class="pool-empty">还没有进化出新能力。以后它学会一件能用的事，就会出现在这里；失败的不会留下。</p>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div class="settings-foot">
+    <div class="settings-foot" id="settingsFoot">
       <span class="foot-note" id="settingsNote">填好后点「测试连接」确认能通，再保存。</span>
       <button id="testConfig" class="btn-line ghost" type="button">测试连接</button>
       <button id="saveConfig" class="btn-line primary" type="button">保存</button>
@@ -1710,6 +1748,9 @@
 
     const settingsPage = document.querySelector('#settingsPage');
     const settingsNote = document.querySelector('#settingsNote');
+    const settingsTitle = document.querySelector('#settingsTitle');
+    const settingsBack = document.querySelector('#settingsBack');
+    const settingsFoot = document.querySelector('#settingsFoot');
     const cfgBaseUrl = document.querySelector('#cfgBaseUrl');
     const cfgApiKey = document.querySelector('#cfgApiKey');
     const cfgModel = document.querySelector('#cfgModel');
@@ -2064,9 +2105,22 @@
       return body;
     };
 
-    const openSettings = async () => {
+    const showSettingsView = (id) => {
+      for (const view of settingsPage.querySelectorAll('.settings-view')) {
+        view.classList.toggle('active', view.id === id);
+      }
+      const view = document.querySelector('#' + id);
+      settingsTitle.textContent = view?.dataset.title || '设置';
+      const atMenu = id === 'settingsMenu';
+      settingsBack.hidden = atMenu;
+      settingsFoot.hidden = id !== 'modelConfig';
+    };
+
+    const openSettings = async (view = 'settingsMenu') => {
       settingsPage.classList.add('open');
       settingsPage.setAttribute('aria-hidden', 'false');
+      showSettingsView(view);
+      if (view !== 'modelConfig') return;
       setNote('正在读取配置…', 'busy');
       await loadConfig();
       setNote(savedHasKey ? '已连接模型 · 可以点「测试连接」验证' : '填好后点「测试连接」确认能通，再保存。');
@@ -2077,10 +2131,14 @@
     const closeSettings = () => {
       settingsPage.classList.remove('open');
       settingsPage.setAttribute('aria-hidden', 'true');
+      showSettingsView('settingsMenu');
     };
 
-    document.querySelector('#openSettings').addEventListener('click', openSettings);
-    modelBadge.addEventListener('click', openSettings);
+    document.querySelector('#openSettings').addEventListener('click', () => openSettings('settingsMenu'));
+    document.querySelector('#openModelConfig').addEventListener('click', () => openSettings('modelConfig'));
+    document.querySelector('#openAbilityPool').addEventListener('click', () => showSettingsView('abilityPool'));
+    settingsBack.addEventListener('click', () => showSettingsView('settingsMenu'));
+    modelBadge.addEventListener('click', () => openSettings('modelConfig'));
     document.querySelector('#closeSettings').addEventListener('click', closeSettings);
     // Esc 关闭。让这个页面像"抽屉"而不是"另一个世界"。
     document.addEventListener('keydown', (event) => {

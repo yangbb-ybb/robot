@@ -52,6 +52,8 @@ app.whenReady().then(async () => {
   const hasBtn = await js(`!!document.querySelector('#openSettings')`);
   check('设置按钮存在', hasBtn);
   await js(`document.querySelector('#openSettings').click()`);
+  await sleep(300);
+  await js(`document.querySelector('#openModelConfig').click()`);
   await sleep(800);
   check('设置页已打开', await js(`document.querySelector('#settingsPage').classList.contains('open')`));
   await shot('01-open');
