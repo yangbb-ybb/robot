@@ -157,6 +157,11 @@
     .send-btn:hover { background: #55647a; border-color: #8091a8; }
     .send-btn:active { background: #414e60; }
 
+    /* 纯聊天：窗口仍是普通窗口，只是不展示左侧机器人。 */
+    body.chat-only .app { grid-template-columns: minmax(0, 1fr); }
+    body.chat-only .stage { display: none; }
+    body.chat-only .chat { border-left: 0; }
+
     /* 机器人悬浮模式：保持完全透明，只留下角色和顶部栏 */
     body.compact, body.compact .app { background: transparent; }
     body.compact { background: transparent; overflow: hidden; }
@@ -339,6 +344,13 @@
           <button id="modelBadge" class="model-badge" type="button" title="当前接入的模型 · 点击修改" hidden>
             <span class="mb-dot" aria-hidden="true"></span>
             <span class="mb-name" id="modelBadgeName"></span>
+          </button>
+          <button id="chatOnly" class="icon-btn" type="button" aria-pressed="false" title="收起左侧机器人，只留聊天">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span class="lbl">纯聊</span>
+            <i class="dot" aria-hidden="true"></i>
           </button>
           <button id="mode" class="icon-btn" type="button" aria-pressed="false" title="切换到桌面角落的悬浮机器人模式">
             <!-- 画中画图标：语义直接对应"缩小成角落悬浮窗" -->
@@ -1666,6 +1678,19 @@
       pin.setAttribute('aria-pressed', value ? 'true' : 'false');
       pin.title = value ? '已置顶 · 点击取消' : '让窗口始终显示在最前面';
     };
+    const chatOnlyBtn = document.querySelector('#chatOnly');
+    const applyChatOnly = (on) => {
+      document.body.classList.toggle('chat-only', on);
+      chatOnlyBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      chatOnlyBtn.title = on ? '显示左侧机器人' : '收起左侧机器人，只留聊天';
+      try { localStorage.setItem('assistant-chat-only', on ? '1' : '0'); } catch {}
+      requestAnimationFrame(() => pose('resize'));
+    };
+    try { applyChatOnly(localStorage.getItem('assistant-chat-only') === '1'); } catch {}
+    chatOnlyBtn.addEventListener('click', () => {
+      applyChatOnly(!document.body.classList.contains('chat-only'));
+    });
+
     const updateModeLabel = (value) => {
       const lbl = document.querySelector('#modeLabel');
       if (lbl) lbl.textContent = value ? '还原' : '悬浮';
